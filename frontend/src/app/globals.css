@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+:root {
+  /* Palette derived directly from the Axiara landscape artwork */
+  --bg: #f7f3f2;
+  --surface: #fcf9f9;
+  --surface-subtle: #ede6e5;
+  --ink: #281110;
+  --ink-hover: #3e1b1a;
+  --ink-secondary: #5e3839;
+  --ink-muted: #7a6364;
+  --line: #e2d8d6;
+  --line-strong: #cfc1be;
+  --accent: #b03e47;
+  --accent-hover: #8f2f37;
+  --accent-soft: #f9ecec;
+  --sky-muted: #b8c0c5;
+  --hill-warm: #e2a187;
+
+  /* Harmonized semantic status colors */
+  --proved: #226853;
+  --proved-bg: #ecf4f1;
+  --proved-border: #b8d7cb;
+  --tested: #9c5732;
+  --tested-bg: #faf0e9;
+  --tested-border: #e8cbb8;
+  --disproved: #8b1b28;
+  --disproved-bg: #f9ebed;
+  --disproved-border: #e2bdc2;
+  --unknown: #4d5e68;
+  --unknown-bg: #edf1f3;
+  --unknown-border: #cbd4d9;
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  background-color: var(--bg);
+  color: var(--ink);
+}
+
+body {
+  font-family: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  background-color: var(--bg);
+  color: var(--ink);
+}
+
+code, pre, .font-mono {
+  font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.heading-balance {
+  text-wrap: balance;
+}
+
+.body-pretty {
+  text-wrap: pretty;
+}
+
+.btn-press {
+  transition-property: transform, background-color, border-color, color, box-shadow, opacity;
+  transition-duration: 150ms;
+  transition-timing-function: ease-out;
+}
+
+.btn-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@keyframes pulseSoft {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+.animate-pulse-soft {
+  animation: pulseSoft 1.6s ease-in-out infinite;
+}
+
+@keyframes move {
+  from {
+    transform: translateY(0px);
+  }
+  to {
+    transform: translateY(150px);
+  }
+}
+
+@keyframes wobble {
+  from {
+    transform: translateX(0px);
+  }
+  to {
+    transform: translateX(-150px);
+  }
+}
+
+@keyframes rotate {
+  from {
+    transform: rotateZ(0deg);
+  }
+  to {
+    transform: rotateZ(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
