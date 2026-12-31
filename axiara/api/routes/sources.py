@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -21,7 +21,7 @@ from axiara.db.models import Snapshot, Source, SourceVersion
 from axiara.db.session import get_db
 from axiara.ingestion.pipeline import approve_snapshot, ingest_bytes_to_snapshot
 from axiara.ingestion.ssrf import validate_egress_url
-from axiara.storage.object_store import LocalObjectStore
+from axiara.storage.factory import create_object_store
 from axiara.trace.audit import log_audit_event
 from axiara.trace.lineage import invalidate_downstream
 
@@ -102,12 +102,18 @@ def register_source(
 
 @router.get("/sources")
 def list_sources(
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ) -> dict[str, list[dict[str, object]]]:
     require_permission(ctx.role, Permission.SOURCE_READ)
     sources = db.execute(
-        select(Source).where(Source.tenant_id == ctx.tenant_id).order_by(Source.created_at.desc())
+        select(Source)
+        .where(Source.tenant_id == ctx.tenant_id)
+        .order_by(Source.created_at.desc(), Source.id.desc())
+        .offset(offset)
+        .limit(limit)
     ).scalars().all()
     return {
         "sources": [
@@ -118,7 +124,9 @@ def list_sources(
                 "connector_id": s.connector_id,
                 "trust_state": s.trust_state,
                 "origin_kind": s.origin_kind,
+                "owner": s.owner,
                 "license": s.license,
+                "access_scope": s.access_scope,
                 "created_at": s.created_at.isoformat(),
             }
             for s in sources
@@ -194,6 +202,13 @@ def start_ingestion(
     if body.inline_content is not None and body.source_url is not None:
         raise ValidationError("INGESTION_INPUT_AMBIGUOUS", "Provide either inline_content or source_url, not both")
 
+    expected_format = "json" if source.connector_id == "tabular_json" else "csv"
+    if body.format_kind != expected_format:
+        raise ValidationError(
+            "SOURCE_FORMAT_MISMATCH",
+            f"Connector '{source.connector_id}' requires format '{expected_format}', got '{body.format_kind}'",
+        )
+
     is_gzipped = False
     if body.inline_content is not None:
         raw_bytes = body.inline_content.encode("utf-8")
@@ -202,7 +217,7 @@ def start_ingestion(
     else:
         raise ValidationError("INGESTION_INPUT_MISSING", "Provide inline_content or an allowlisted source_url")
 
-    store = LocalObjectStore(settings.object_store_dir)
+    store = create_object_store(settings)
     snap = ingest_bytes_to_snapshot(
         db,
         settings=settings,
@@ -244,6 +259,73 @@ def start_ingestion(
     }
     db.commit()
     return payload
+
+
+@router.get("/sources/{source_id}")
+def get_source(
+    source_id: UUID,
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    require_permission(ctx.role, Permission.SOURCE_READ)
+    s = db.get(Source, source_id)
+    if s is None or s.tenant_id != ctx.tenant_id:
+        raise NotFoundError("SOURCE_NOT_FOUND", "Source not found")
+    return {
+        "id": str(s.id),
+        "slug": s.slug,
+        "name": s.name,
+        "connector_id": s.connector_id,
+        "trust_state": s.trust_state,
+        "origin_kind": s.origin_kind,
+        "owner": s.owner,
+        "license": s.license,
+        "access_scope": s.access_scope,
+        "update_cadence": s.update_cadence,
+        "allowed_endpoint": s.allowed_endpoint,
+        "created_at": s.created_at.isoformat(),
+    }
+
+
+@router.get("/sources/{source_id}/snapshots")
+def list_source_snapshots(
+    source_id: UUID,
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    ctx: TenantContext = Depends(get_tenant_context),
+    db: Session = Depends(get_db),
+) -> dict[str, list[dict[str, object]]]:
+    require_permission(ctx.role, Permission.SOURCE_READ)
+    source = db.get(Source, source_id)
+    if source is None or source.tenant_id != ctx.tenant_id:
+        raise NotFoundError("SOURCE_NOT_FOUND", "Source not found")
+    rows = db.execute(
+        select(Snapshot, SourceVersion.version)
+        .join(SourceVersion, Snapshot.source_version_id == SourceVersion.id)
+        .where(Snapshot.tenant_id == ctx.tenant_id, SourceVersion.source_id == source.id)
+        .order_by(Snapshot.created_at.desc(), Snapshot.id.desc())
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    return {
+        "snapshots": [
+            {
+                "id": str(snap.id),
+                "source_version_id": str(snap.source_version_id),
+                "source_version": ver,
+                "sha256": snap.sha256,
+                "schema_hash": snap.schema_hash,
+                "row_count": snap.row_count,
+                "approval_state": snap.approval_state,
+                "approved_by": snap.approved_by,
+                "quality_report": snap.quality_report,
+                "origin_kind": snap.origin_kind,
+                "invalidated": snap.invalidated,
+                "created_at": snap.created_at.isoformat(),
+            }
+            for snap, ver in rows
+        ]
+    }
 
 
 @router.get("/snapshots/{snapshot_id}")

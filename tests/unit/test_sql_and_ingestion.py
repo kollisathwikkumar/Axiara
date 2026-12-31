@@ -165,3 +165,73 @@ def test_csv_strict_rejects_duplicate_headers() -> None:
     with pytest.raises(ValidationError) as exc:
         parse_csv_strict(b"a,a\n1,2\n")
     assert exc.value.reason_code == "CSV_INVALID_HEADER"
+
+
+def test_adversarial_fixtures_respect_station_filter() -> None:
+    from axiara.verify.sql.adversarial import build_ghcn_adversarial_cases
+    cases = build_ghcn_adversarial_cases('2024-07-15', 30, station_ids={'STN_A'})
+    by_name = {c.name: c for c in cases}
+    assert by_name['strict_boundary_equal_to_threshold'].expected_value == 0.0
+    assert by_name['station_filter'].expected_value == 0.0
+
+
+def test_filtered_ghcn_query_not_disproved_by_unfiltered_fixtures() -> None:
+    from axiara.verify.sql.checker import verify_sql_claim
+    columns = [{'name': n, 'duckdb_type': t} for n, t in [('station_id','VARCHAR'),('obs_date','VARCHAR'),('element','VARCHAR'),('value','DOUBLE'),('qflag','VARCHAR')]]
+    rows = [{'station_id':'STN_A','obs_date':'2024-07-15','element':'TMAX','value':300,'qflag':''}]
+    sql = "SELECT CAST(SUM(CASE WHEN value > 300 THEN 1 ELSE 0 END) AS DOUBLE)/NULLIF(COUNT(value),0) AS frac FROM observations WHERE station_id='STN_A' AND element='TMAX' AND obs_date='2024-07-15' AND value IS NOT NULL AND COALESCE(qflag,'')=''"
+    report = verify_sql_claim(sql=sql, table_name='observations', columns=columns, rows=rows, contract_spec={'oracle_kind':'ghcn_fraction_exceeding','result_column':'frac','target_date':'2024-07-15','threshold_celsius':30,'station_ids':['STN_A']})
+    assert report.status == 'TESTED_SNAPSHOT'
+
+
+def test_validator_strict_checks_fail_on_missing_and_duplicates() -> None:
+    from axiara.ingestion.validator import validate_dataset_quality
+
+    # Clean dataset passes strict checks
+    clean = validate_dataset_quality(
+        [{"station_id": "S1", "obs_date": "2024-07-15", "value": 300.0}],
+        required_fields=["station_id", "obs_date", "value"],
+        numeric_ranges={"value": (-1000.0, 1000.0)},
+        unique_keys=["station_id", "obs_date"],
+        schema_hash="h",
+    )
+    assert clean.passed_strict_checks is True
+
+    # Missing required field MUST fail strict checks
+    missing = validate_dataset_quality(
+        [{"station_id": "S1", "obs_date": "2024-07-15", "value": "   "}],
+        required_fields=["station_id", "obs_date", "value"],
+        numeric_ranges={"value": (-1000.0, 1000.0)},
+        unique_keys=["station_id", "obs_date"],
+        schema_hash="h",
+    )
+    assert missing.missing_counts["value"] == 1
+    assert missing.passed_strict_checks is False
+
+    # Identical duplicate key MUST fail strict checks (even without conflict)
+    ident_dup = validate_dataset_quality(
+        [
+            {"station_id": "S1", "obs_date": "2024-07-15", "value": 300.0},
+            {"station_id": "S1", "obs_date": "2024-07-15", "value": 300.0},
+        ],
+        required_fields=["station_id", "obs_date", "value"],
+        unique_keys=["station_id", "obs_date"],
+        schema_hash="h",
+    )
+    assert ident_dup.duplicate_key_count == 1
+    assert ident_dup.has_conflicts is False
+    assert ident_dup.passed_strict_checks is False
+
+    # Conflicting duplicate key MUST fail strict checks
+    conflict_dup = validate_dataset_quality(
+        [
+            {"station_id": "S1", "obs_date": "2024-07-15", "value": 300.0},
+            {"station_id": "S1", "obs_date": "2024-07-15", "value": 250.0},
+        ],
+        required_fields=["station_id", "obs_date", "value"],
+        unique_keys=["station_id", "obs_date"],
+        schema_hash="h",
+    )
+    assert conflict_dup.duplicate_key_count == 1
+    assert conflict_dup.has_conflicts is True
+    assert conflict_dup.passed_strict_checks is False

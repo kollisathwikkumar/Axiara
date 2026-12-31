@@ -21,7 +21,7 @@ from axiara.ingestion.quarantine import (
     safe_decompress_gzip,
 )
 from axiara.ingestion.validator import validate_dataset_quality
-from axiara.storage.object_store import LocalObjectStore
+from axiara.storage.object_store import ObjectStore
 
 TRANSFORM_CODE_HASH = sha256_bytes(b"axiara-ingestion-transform-v1")
 
@@ -30,7 +30,7 @@ def ingest_bytes_to_snapshot(
     db: Session,
     *,
     settings: Settings,
-    store: LocalObjectStore,
+    store: ObjectStore,
     tenant_id: UUID,
     source: Source,
     raw_bytes: bytes,

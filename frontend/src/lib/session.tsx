@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { apiFetch, type WorkspaceItem } from "@/lib/api";
 
@@ -14,6 +14,10 @@ interface SessionState {
   ready: boolean;
   ensureSession: (forceRefresh?: boolean) => Promise<{ token: string; workspaceId: string }>;
   signInDev: (userId: string, email?: string) => Promise<void>;
+  signIn: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
+  register: (code: string, name: string, password: string) => Promise<void>;
+  signOutError: string | null;
+  clearSignOutError: () => void;
   signOut: () => void;
   selectWorkspace: (id: string) => void;
   refreshWorkspaces: (overrideToken?: string) => Promise<WorkspaceItem[]>;
@@ -24,6 +28,13 @@ const STORAGE_KEY = "axiara.session.v1";
 
 const SessionContext = createContext<SessionState | null>(null);
 
+function persist(next: { token: string | null; userId: string | null; email: string | null; workspaceId: string | null }) {
+  try {
+    if (next.token) sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    else sessionStorage.removeItem(STORAGE_KEY);
+  } catch { /* Storage may be disabled. */ }
+}
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [token, setToken] = useState<string | null>(null);
@@ -32,18 +43,35 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
   const [workspaces, setWorkspaces] = useState<WorkspaceItem[]>([]);
   const [ready, setReady] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const accessBootstrap = useRef<Promise<{ token: string; workspaceId: string }> | null>(null);
 
-  const persist = (next: { token: string | null; userId: string | null; email: string | null; workspaceId: string | null }) => {
-    try {
-      if (next.token) {
-        sessionStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-      } else {
-        sessionStorage.removeItem(STORAGE_KEY);
+  const bootstrapAccess = useCallback(() => {
+    if (accessBootstrap.current) return accessBootstrap.current;
+    const operation = (async () => {
+      const me = await apiFetch<{ user_id: string; email: string | null }>("/v1/auth/me");
+      const wsList = await apiFetch<{ workspaces: WorkspaceItem[] }>("/v1/workspaces");
+      let list = wsList.workspaces;
+      if (!list.length) {
+        const created = await apiFetch<WorkspaceItem>("/v1/workspaces", {
+          method: "POST",
+          body: { slug: `axiara-${crypto.randomUUID().slice(0, 8)}`, name: "Personal Workspace" },
+        });
+        list = [created];
       }
-    } catch {
-      // ignore storage errors
-    }
-  };
+      let selected: string | null = null;
+      try { selected = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? "{}").workspaceId ?? null; } catch { /* ignore */ }
+      const activeWs = list.find((w) => w.id === selected)?.id ?? list[0].id;
+      const accessToken = "better-auth"; // Marker only; the session is an HttpOnly cookie.
+      setToken(accessToken); setUserId(me.user_id); setEmail(me.email);
+      setWorkspaces(list); setWorkspaceId(activeWs);
+      persist({ token: accessToken, userId: me.user_id, email: me.email, workspaceId: activeWs });
+      return { token: accessToken, workspaceId: activeWs };
+    })();
+    accessBootstrap.current = operation;
+    void operation.finally(() => { if (accessBootstrap.current === operation) accessBootstrap.current = null; }).catch(() => {});
+    return operation;
+  }, []);
 
   const refreshWorkspaces = useCallback(
     async (overrideToken?: string): Promise<WorkspaceItem[]> => {
@@ -60,6 +88,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
+    if (process.env.NEXT_PUBLIC_AXIARA_AUTH_MODE === "better-auth") {
+      let active = true;
+      void bootstrapAccess().catch(() => {
+        if (active) { setToken(null); setUserId(null); setWorkspaceId(null); setWorkspaces([]); }
+      }).finally(() => { if (active) setReady(true); });
+      return () => { active = false; };
+    }
     try {
       const raw = sessionStorage.getItem(STORAGE_KEY);
       if (raw) {
@@ -94,7 +129,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     } finally {
       setReady(true);
     }
-  }, []);
+  }, [bootstrapAccess]);
 
   const signInDev = useCallback(
     async (nextUserId: string, nextEmail?: string) => {
@@ -123,6 +158,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     async (forceRefresh = false): Promise<{ token: string; workspaceId: string }> => {
       if (!forceRefresh && token && workspaceId) {
         return { token, workspaceId };
+      }
+      if (process.env.NEXT_PUBLIC_AXIARA_AUTH_MODE === "better-auth") {
+        return bootstrapAccess();
       }
       let activeToken = forceRefresh ? null : token;
       const activeUser = userId || "analyst_demo";
@@ -154,10 +192,32 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       persist({ token: activeToken, userId: activeUser, email: `${activeUser}@axiara.local`, workspaceId: activeWs });
       return { token: activeToken, workspaceId: activeWs };
     },
-    [token, userId, workspaceId],
+    [token, userId, workspaceId, bootstrapAccess],
   );
 
+  const signIn = useCallback(async (email: string, password: string, rememberMe = true) => {
+    await apiFetch("/api/auth/sign-in/email", { method: "POST", body: { email, password, rememberMe } });
+    queryClient.clear();
+    await bootstrapAccess();
+  }, [bootstrapAccess, queryClient]);
+
+  const register = useCallback(async (code: string, name: string, password: string) => {
+    await apiFetch("/api/auth/register-invite", { method: "POST", body: { code, name, password } });
+    queryClient.clear();
+    await bootstrapAccess();
+  }, [bootstrapAccess, queryClient]);
+
   const signOut = useCallback(() => {
+    setSignOutError(null);
+    if (process.env.NEXT_PUBLIC_AXIARA_AUTH_MODE === "better-auth") {
+      void apiFetch("/api/auth/sign-out", { method: "POST", body: {} }).then(() => {
+        queryClient.clear(); setToken(null); setUserId(null); setEmail(null);
+        setWorkspaceId(null); setWorkspaces([]);
+        persist({ token: null, userId: null, email: null, workspaceId: null });
+        window.location.assign("/");
+      }).catch(() => setSignOutError("Sign out failed. Please try again."));
+      return;
+    }
     queryClient.clear();
     setToken(null);
     setUserId(null);
@@ -205,6 +265,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         ready,
         ensureSession,
         signInDev,
+        signIn,
+        register,
+        signOutError,
+        clearSignOutError: () => setSignOutError(null),
         signOut,
         selectWorkspace,
         refreshWorkspaces,

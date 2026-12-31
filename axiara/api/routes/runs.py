@@ -3,23 +3,25 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, status
-from sqlalchemy import select, update
+from fastapi import APIRouter, Depends, Header, Query, status
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from axiara.api.schemas import RevisionCreateRequest, RunCreateRequest
 from axiara.auth.dependencies import TenantContext, get_tenant_context
 from axiara.auth.policy import Permission, require_permission
 from axiara.config import Settings, get_settings
-from axiara.contracts.service import create_contract
+from axiara.contracts.service import approve_contract, create_contract
 from axiara.core.canonical import sha256_canonical
-from axiara.core.errors import NotFoundError, RateLimitError, ValidationError
+from axiara.core.errors import ConflictError, NotFoundError, RateLimitError, ValidationError
 from axiara.core.types import RunState, TaskStatus
 from axiara.db.models import Claim, Contract, Run, Task
 from axiara.db.session import get_db
-from axiara.storage.object_store import LocalObjectStore
+from axiara.storage.factory import create_object_store
 from axiara.trace.audit import log_audit_event
 from axiara.workflow.idempotency import check_idempotency
 from axiara.workflow.orchestrator import enqueue_verification_task, execute_run
@@ -42,6 +44,8 @@ def _serialize_run(run: Run, claims: Sequence[Claim] | None = None) -> dict[str,
         "repair_cycles_used": run.repair_cycles_used,
         "max_repair_cycles": run.max_repair_cycles,
         "cancel_requested": run.cancel_requested,
+        "change_summary": run.change_summary,
+        "plan": run.plan_json,
         "summary": run.summary_json,
         "created_at": run.created_at.isoformat(),
         "updated_at": run.updated_at.isoformat(),
@@ -86,6 +90,21 @@ def submit_run(
     if contract is None or contract.tenant_id != ctx.tenant_id:
         raise NotFoundError("CONTRACT_NOT_FOUND", "Contract not found")
 
+    if not body.execute_sync:
+        queued_count = int(
+            db.execute(
+                select(func.count(Run.id)).where(
+                    Run.tenant_id == ctx.tenant_id,
+                    Run.state.in_([RunState.QUEUED.value, RunState.VALIDATING.value, RunState.RUNNING.value, RunState.VERIFYING.value]),
+                )
+            ).scalar_one()
+        )
+        if queued_count >= settings.tenant_max_queued_runs:
+            raise RateLimitError(
+                "TENANT_QUEUE_FULL",
+                "Workspace active queued run limit reached; wait for in-flight runs to finish",
+            )
+
     run = Run(
         tenant_id=ctx.tenant_id,
         contract_id=contract.id,
@@ -123,7 +142,7 @@ def submit_run(
 
     if body.execute_sync:
         # Avoid leaving orphaned PENDING tasks when executing synchronously
-        store = LocalObjectStore(settings.object_store_dir)
+        store = create_object_store(settings)
         execute_run(db, settings=settings, store=store, run_id=run.id)
     else:
         enqueue_verification_task(db, run, contract)
@@ -138,8 +157,29 @@ def submit_run(
 
 @router.get("/runs")
 def list_runs(
-    state: str | None = None,
-    result_status: str | None = None,
+    state: Literal[
+        "QUEUED",
+        "VALIDATING",
+        "NEEDS_REVIEW",
+        "RUNNING",
+        "VERIFYING",
+        "COMPLETED",
+        "REJECTED",
+        "FAILED",
+        "CANCELLED",
+    ]
+    | None = None,
+    result_status: Literal[
+        "PENDING",
+        "PROVED_SCOPED",
+        "TESTED_SNAPSHOT",
+        "DISPROVED",
+        "UNKNOWN",
+        "REJECTED",
+    ]
+    | None = None,
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ) -> dict[str, list[dict[str, object]]]:
@@ -149,7 +189,7 @@ def list_runs(
         stmt = stmt.where(Run.state == state)
     if result_status:
         stmt = stmt.where(Run.result_status == result_status)
-    runs = db.execute(stmt.order_by(Run.created_at.desc()).limit(100)).scalars().all()
+    runs = db.execute(stmt.order_by(Run.created_at.desc(), Run.id.desc()).offset(offset).limit(limit)).scalars().all()
     return {"runs": [_serialize_run(r) for r in runs]}
 
 
@@ -182,36 +222,56 @@ def cancel_run(
 
     run.cancel_requested = True
     if RunState(run.state) not in TERMINAL_STATES:
-        assert_legal_transition(run.state, RunState.CANCELLED)
-        run.state = RunState.CANCELLED.value
-        run.result_status = "UNKNOWN"
-        db.execute(
-            update(Task)
-            .where(
+        now = datetime.now(UTC)
+        active_lease = db.execute(
+            select(Task.id).where(
                 Task.tenant_id == ctx.tenant_id,
                 Task.run_id == run.id,
-                Task.status.in_([TaskStatus.PENDING.value, TaskStatus.LEASED.value]),
+                Task.status == TaskStatus.LEASED.value,
+                or_(Task.lease_until.is_(None), Task.lease_until >= now),
+            ).limit(1)
+        ).scalar_one_or_none()
+        if active_lease is not None and RunState(run.state) in {RunState.RUNNING, RunState.VERIFYING}:
+            # Honest state: cancellation is requested and accepted promptly; worker moves state to CANCELLED once stopped.
+            enqueue_outbox_event(
+                db,
+                tenant_id=ctx.tenant_id,
+                run_id=run.id,
+                event_type="run.cancel_requested",
+                safe_payload={"state": run.state, "cancel_requested": True, "reason_code": "USER_CANCEL_REQUESTED"},
             )
-            .values(status=TaskStatus.CANCELLED.value, lease_until=None, last_error_code="RUN_CANCELLED")
-        )
-        enqueue_outbox_event(
-            db,
-            tenant_id=ctx.tenant_id,
-            run_id=run.id,
-            event_type="run.cancelled",
-            safe_payload={"state": RunState.CANCELLED.value, "reason_code": "USER_CANCELLED"},
-        )
-        relay_outbox_events(db, tenant_id=ctx.tenant_id, run_id=run.id)
+            relay_outbox_events(db, tenant_id=ctx.tenant_id, run_id=run.id)
+        else:
+            assert_legal_transition(run.state, RunState.CANCELLED)
+            run.state = RunState.CANCELLED.value
+            run.result_status = "UNKNOWN"
+            db.execute(
+                update(Task)
+                .where(
+                    Task.tenant_id == ctx.tenant_id,
+                    Task.run_id == run.id,
+                    Task.status.in_([TaskStatus.PENDING.value, TaskStatus.LEASED.value]),
+                )
+                .values(status=TaskStatus.CANCELLED.value, lease_until=None, last_error_code="RUN_CANCELLED")
+            )
+            enqueue_outbox_event(
+                db,
+                tenant_id=ctx.tenant_id,
+                run_id=run.id,
+                event_type="run.cancelled",
+                safe_payload={"state": RunState.CANCELLED.value, "reason_code": "USER_CANCELLED"},
+            )
+            relay_outbox_events(db, tenant_id=ctx.tenant_id, run_id=run.id)
 
     log_audit_event(
         db,
         tenant_id=ctx.tenant_id,
         actor_id=ctx.principal.user_id,
-        action="run.cancelled",
+        action="run.cancelled" if run.state == RunState.CANCELLED.value else "run.cancel_requested",
         resource_type="run",
         resource_id=str(run.id),
         correlation_id=ctx.correlation_id,
-        metadata={"state": run.state},
+        metadata={"state": run.state, "cancel_requested": run.cancel_requested},
     )
     db.flush()
     db.refresh(run)
@@ -249,6 +309,15 @@ def create_revision(
     if parent_run.repair_cycles_used >= parent_run.max_repair_cycles:
         raise RateLimitError("REPAIR_CYCLE_LIMIT_EXCEEDED", "Maximum repair cycles reached for this run chain")
 
+    # Guard against repeated-candidate-hash repair loops across the ancestor chain.
+    seen_hashes: set[str] = set()
+    cursor_run: Run | None = parent_run
+    for _depth in range(16):
+        if cursor_run is None or cursor_run.tenant_id != ctx.tenant_id:
+            break
+        seen_hashes.add(cursor_run.input_hash)
+        cursor_run = db.get(Run, cursor_run.parent_run_id) if cursor_run.parent_run_id else None
+
     new_contract = create_contract(
         db,
         tenant_id=ctx.tenant_id,
@@ -260,6 +329,21 @@ def create_revision(
         parent_id=parent_contract.id,
         proposed_by="user",
     )
+    if new_contract.spec_hash in seen_hashes:
+        db.rollback()
+        raise ConflictError(
+            "REPEATED_REPAIR_CANDIDATE",
+            "Revised contract matches an earlier attempt in this run chain",
+        )
+    if body.approve_revision:
+        require_permission(ctx.role, Permission.CONTRACT_APPROVE)
+        approve_contract(
+            db,
+            contract_id=new_contract.id,
+            actor_id=ctx.principal.user_id,
+            decision="approved",
+            tenant_id=ctx.tenant_id,
+        )
 
     new_run = Run(
         tenant_id=ctx.tenant_id,
@@ -271,6 +355,7 @@ def create_revision(
         state=RunState.QUEUED.value,
         result_status="PENDING",
         local_only=body.local_only,
+        change_summary=body.change_summary.strip() if body.change_summary else None,
         repair_cycles_used=parent_run.repair_cycles_used + 1,
         max_repair_cycles=parent_run.max_repair_cycles,
         created_by=ctx.principal.user_id,
@@ -299,7 +384,7 @@ def create_revision(
     )
 
     if body.execute_sync:
-        store = LocalObjectStore(settings.object_store_dir)
+        store = create_object_store(settings)
         execute_run(db, settings=settings, store=store, run_id=new_run.id)
     else:
         enqueue_verification_task(db, new_run, new_contract)

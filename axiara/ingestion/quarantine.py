@@ -64,7 +64,7 @@ def parse_csv_strict(raw_bytes: bytes, max_bytes: int = MAX_DECOMPRESSED_BYTES) 
         raise ValidationError("INVALID_ENCODING", "CSV payload must be valid UTF-8") from exc
 
     try:
-        raw_reader = csv.reader(io.StringIO(text))
+        raw_reader = csv.reader(io.StringIO(text), strict=True)
         header = next(raw_reader, None)
         if not header:
             raise ValidationError("CSV_EMPTY_HEADER", "CSV payload is missing header row")

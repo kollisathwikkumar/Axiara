@@ -6,15 +6,17 @@ and binding `app.tenant_id` transaction-locally for PostgreSQL RLS.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from uuid import UUID
 
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from axiara.auth.oidc import verify_bearer_token
 from axiara.auth.policy import Permission, require_permission
+from axiara.auth.service_assertion import verify_service_assertion
 from axiara.config import Settings, get_settings
 from axiara.core.errors import AuthenticationError, AuthorizationError, ValidationError
 from axiara.core.types import Principal, Role
@@ -31,10 +33,40 @@ class TenantContext:
     correlation_id: str | None = None
 
 
-def get_current_principal(
+async def get_current_principal(
+    request: Request,
     authorization: str | None = Header(default=None),
+    x_axiara_assertion: str | None = Header(default=None, alias="X-Axiara-Assertion"),
     settings: Settings = Depends(get_settings),
+    db: Session = Depends(get_db),
 ) -> Principal:
+    if authorization and x_axiara_assertion:
+        raise AuthenticationError("AMBIGUOUS_AUTH_HEADERS", "Provide either Authorization or X-Axiara-Assertion, not both")
+
+    eff_mode = settings.effective_auth_mode
+    if x_axiara_assertion:
+        if eff_mode == "oidc":
+            raise AuthenticationError("BRIDGE_AUTH_DISABLED", "Service assertion auth is disabled in auth_mode=oidc")
+        body_bytes = await request.body() if request.method.upper() not in ("GET", "HEAD") else b""
+        expected_path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        expected_ws = (request.headers.get("X-Workspace-Id") or "").strip().lower()
+        body_sha = hashlib.sha256(body_bytes).hexdigest()
+        # Commit nonce reservation immediately so a replayed request is blocked even if a later check fails!
+        principal = verify_service_assertion(
+            x_axiara_assertion.strip(),
+            settings,
+            db=db,
+            expected_method=request.method.upper(),
+            expected_path=expected_path,
+            expected_workspace_id=expected_ws,
+            expected_body_sha256=body_sha,
+            allow_memory_replay=False,
+        )
+        db.commit()
+        return principal
+
+    if eff_mode == "bridge":
+        raise AuthenticationError("BEARER_AUTH_DISABLED", "Bearer token authentication is disabled in auth_mode=bridge")
     if not authorization:
         raise AuthenticationError("AUTH_HEADER_MISSING", "Authorization header is required")
     parts = authorization.split(" ", 1)

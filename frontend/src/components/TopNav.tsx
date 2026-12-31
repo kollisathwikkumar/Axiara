@@ -6,17 +6,19 @@ import Link from "next/link";
 import { BrandMark } from "@/components/BrandMark";
 
 export function TopNav({
+  wide = false,
   onReset,
   onOpenHistory,
   onOpenSettings,
 }: {
+  wide?: boolean;
   onReset?: () => void;
   onOpenHistory?: () => void;
   onOpenSettings?: () => void;
 }) {
   return (
     <header className="sticky top-0 z-30 border-b border-[var(--line)] bg-[var(--bg)]/90 backdrop-blur">
-      <div className="mx-auto flex max-w-5xl items-center justify-between px-5 py-3.5">
+      <div className={`mx-auto flex items-center justify-between px-5 py-3.5 ${wide ? "w-full sm:px-8" : "max-w-5xl"}`}>
         <Link
           href="/"
           onClick={onReset}

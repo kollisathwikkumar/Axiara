@@ -23,14 +23,17 @@ Evidence-first verification workspace built around one clean AI experience, powe
    make web
    ```
 4. Open **Axiara** at `http://127.0.0.1:3000/`.
-   - **History:** `/workspace`
-   - **Settings (Security & Privacy, Connected Sources, Advanced Verification):** `/settings`
-   - **OpenAPI Docs:** `http://127.0.0.1:8000/docs`
+   - **Workspace / Ask:** `/ask`
+   - **Security & Privacy:** `/privacy`
+   - **Connected Sources:** `/sources`
+   - **Advanced Verification:** `/new`
+   - **Legal (Privacy & Terms):** `/legal/privacy`, `/legal/terms`
+   - **OpenAPI Docs (non-production):** `http://127.0.0.1:8000/docs`
 
 ## Verification Commands
 
 ```bash
-make test      # 109 unit, property (Hypothesis), integration (PG17 + RLS), security & reliability tests
+make test      # Full unit, property (Hypothesis), integration (PG17 + RLS), security & reliability tests
 make lint      # ruff + mypy
 make security  # bandit static security scan
 ```

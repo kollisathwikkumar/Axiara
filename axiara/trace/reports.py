@@ -43,9 +43,21 @@ def build_report_document(
     local_only: bool,
     claims: list[dict[str, Any]],
     evidence: list[dict[str, Any]],
-    signing_secret: str,
+    signing_secret: str | None = None,
+    signing_key_id: str | None = None,
     snapshot_sha256: str | None = None,
+    contract_id: str | None = None,
 ) -> dict[str, Any]:
+    repro_parts = [
+        "python -m axiara.trace.replay",
+        f"--tenant-id {tenant_id}",
+        f"--run-id {run_id}",
+        f"--expected-contract-hash {contract_spec_hash}",
+    ]
+    if snapshot_sha256:
+        repro_parts.append(f"--expected-snapshot-sha256 {snapshot_sha256}")
+    repro_cmd = " ".join(repro_parts)
+    signed = bool(signing_secret)
     body: dict[str, Any] = {
         "schema_version": "axiara-report-v1",
         "generated_at": datetime.now(UTC).isoformat(),
@@ -59,12 +71,16 @@ def build_report_document(
         "run_id": run_id,
         "tenant_id": tenant_id,
         "adapter": adapter,
+        "contract_id": contract_id,
         "contract_version": contract_version,
         "contract_spec_hash": contract_spec_hash,
         "snapshot_sha256": snapshot_sha256,
         "execution_state": run_state,
         "result_status": result_status,
         "local_only": local_only,
+        "signed": signed,
+        "signing_key_id": signing_key_id if signed else None,
+        "reproduction_command": repro_cmd,
         "disclaimer": (
             "Execution completion (COMPLETED) does not imply correctness. "
             "Formal counterexamples are hypothetical assignments, not observed real-world events. "
@@ -74,11 +90,12 @@ def build_report_document(
         "evidence": evidence,
     }
     content_hash = sha256_canonical(body)
-    signature = sign_manifest(signing_secret, body)
+    signature = sign_manifest(signing_secret, body) if signing_secret else ""
     return {
         "manifest": body,
         "content_hash": content_hash,
         "manifest_signature": signature,
+        "signing_key_id": signing_key_id if signed else None,
     }
 
 
@@ -98,6 +115,8 @@ def render_report_markdown(report: dict[str, Any]) -> bytes:
         f"- **Contract Version:** `{m['contract_version']}` (`{m['contract_spec_hash'][:16]}...`)",
         f"- **Snapshot SHA-256:** `{m['snapshot_sha256'] or 'N/A'}`",
         f"- **Manifest Hash:** `{report['content_hash']}`",
+        f"- **Signature:** `{'Signed (kid=' + str(m.get('signing_key_id') or 'v1') + ')' if report.get('manifest_signature') else 'Unsigned export'}`",
+        f"- **Reproduction:** `{m.get('reproduction_command', 'N/A')}`",
         "",
         f"> {m['disclaimer']}",
         "",

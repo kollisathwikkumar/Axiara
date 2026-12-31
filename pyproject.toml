@@ -23,6 +23,7 @@ dependencies = [
     "sqlglot>=25.0.0",
     "duckdb>=1.1.0",
     "python-multipart>=0.0.12",
+    "boto3>=1.35,<2",
 ]
 
 [project.optional-dependencies]
@@ -55,6 +56,7 @@ ignore = ["S101", "B008", "E501"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S105", "S106", "S107", "S108", "S311", "S603", "S607", "S608", "RUF001"]
+"migrations/versions/0001_initial_schema.py" = ["S608"]
 "axiara/reason/interpreter.py" = ["RUF001"]
 "axiara/api/routes/ask.py" = ["RUF001"]
 

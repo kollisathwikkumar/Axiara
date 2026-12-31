@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -10,11 +11,15 @@ import duckdb
 import sqlglot
 
 from axiara.core.errors import ValidationError
-from axiara.verify.sql.adversarial import build_ghcn_adversarial_cases
+from axiara.verify.sql.adversarial import (
+    build_ghcn_adversarial_cases,
+    build_ghcn_metric_adversarial_cases,
+)
 from axiara.verify.sql.oracle import (
     OracleResult,
     evaluate_generic_metric,
     evaluate_ghcn_fraction_exceeding,
+    evaluate_ghcn_metric,
 )
 from axiara.verify.sql.parser import validate_readonly_sql
 from axiara.verify.sql.sandbox import execute_sql_sandboxed
@@ -58,6 +63,9 @@ def verify_sql_claim(
     contract_spec: dict[str, Any],
     timeout_seconds: int = 15,
     memory_mb: int = 256,
+    cancel_event: threading.Event | None = None,
+    runner_url: str | None = None,
+    runner_secret: str | None = None,
 ) -> SqlVerificationReport:
     """Validate, execute in isolated DuckDB, compare vs independent pure-Python oracle.
 
@@ -89,6 +97,9 @@ def verify_sql_claim(
         rows=rows,
         timeout_seconds=timeout_seconds,
         memory_mb=memory_mb,
+        cancel_event=cancel_event,
+        runner_url=runner_url,
+        runner_secret=runner_secret,
     )
     if not sb.ok:
         status: Literal["TESTED_SNAPSHOT", "DISPROVED", "UNKNOWN", "REJECTED"] = (
@@ -131,7 +142,7 @@ def verify_sql_claim(
             raw_thresh = contract_spec.get("threshold_celsius")
             threshold_c = float(raw_thresh) if raw_thresh is not None else 30.0
             station_list = contract_spec.get("station_ids")
-            station_set = {str(s) for s in station_list} if station_list else None
+            station_set = {str(s) for s in station_list} if station_list is not None else None
             qflags_list = contract_spec.get("accepted_qflags")
             qflags_set = {str(q) for q in qflags_list} if qflags_list is not None else {""}
             value_unit = str(contract_spec.get("value_unit") or "tenths_c")
@@ -150,6 +161,9 @@ def verify_sql_claim(
                 threshold_c,
                 value_unit=value_unit,
                 accepted_qflags=qflags_set,
+                station_ids=station_set,
+                duplicate_policy=duplicate_policy,
+                null_policy=null_policy,
             ):
                 csb = execute_sql_sandboxed(
                     sql=validated.normalized_sql,
@@ -158,6 +172,109 @@ def verify_sql_claim(
                     rows=case.rows,
                     timeout_seconds=min(timeout_seconds, 5),
                     memory_mb=memory_mb,
+                    cancel_event=cancel_event,
+                    runner_url=runner_url,
+                    runner_secret=runner_secret,
+                )
+                if not csb.ok:
+                    adversarial_results.append(
+                        {
+                            "case_name": case.name,
+                            "origin_kind": case.origin_kind,
+                            "passed": False,
+                            "error_code": csb.error_code or "ADVERSARIAL_EXECUTION_ERROR",
+                            "expected": case.expected_value,
+                            "actual": None,
+                        }
+                    )
+                    continue
+                c_val = None
+                if csb.rows:
+                    row0 = csb.rows[0]
+                    if result_col and result_col in row0:
+                        c_val = row0[result_col]
+                    elif len(row0) == 1 and not result_col:
+                        c_val = next(iter(row0.values()), None)
+                passed = _values_match(c_val, case.expected_value, tolerance)
+                adversarial_results.append(
+                    {
+                        "case_name": case.name,
+                        "origin_kind": case.origin_kind,
+                        "passed": passed,
+                        "expected": case.expected_value,
+                        "actual": c_val,
+                    }
+                )
+        elif oracle_kind == "ghcn_contract":
+            target_date_raw = contract_spec.get("target_date")
+            metric_raw = contract_spec.get("metric")
+            if not target_date_raw:
+                return SqlVerificationReport(
+                    status="UNKNOWN",
+                    reason_code="MISSING_TARGET_DATE",
+                    engine_version=ENGINE_VERSION,
+                    normalized_sql=validated.normalized_sql,
+                    sql_result_rows=sb.rows,
+                    oracle_result={},
+                    adversarial_results=[],
+                )
+            if not metric_raw:
+                return SqlVerificationReport(
+                    status="UNKNOWN",
+                    reason_code="MISSING_METRIC",
+                    engine_version=ENGINE_VERSION,
+                    normalized_sql=validated.normalized_sql,
+                    sql_result_rows=sb.rows,
+                    oracle_result={},
+                    adversarial_results=[],
+                )
+            target_date = str(target_date_raw)
+            metric = str(metric_raw)
+            element = str(contract_spec.get("element") or "TMAX")
+            comp_raw = contract_spec.get("comparison")
+            comparison = str(comp_raw) if comp_raw is not None else None
+            raw_thresh = contract_spec.get("threshold_celsius")
+            threshold_opt: float | None = float(raw_thresh) if raw_thresh is not None else None
+            station_list = contract_spec.get("station_ids")
+            station_set = {str(s) for s in station_list} if station_list is not None else None
+            qflags_list = contract_spec.get("accepted_qflags")
+            qflags_set = {str(q) for q in qflags_list} if qflags_list is not None else {""}
+            value_unit = str(contract_spec.get("value_unit") or "tenths_c")
+            oracle = evaluate_ghcn_metric(
+                rows,
+                target_date=target_date,
+                metric=metric,
+                element=element,
+                comparison=comparison,
+                threshold_celsius=threshold_opt,
+                station_ids=station_set,
+                accepted_qflags=qflags_set,
+                value_unit=value_unit,
+                duplicate_policy=duplicate_policy,
+                null_policy=null_policy,
+            )
+            for case in build_ghcn_metric_adversarial_cases(
+                target_date=target_date,
+                metric=metric,
+                element=element,
+                comparison=comparison,
+                threshold_celsius=threshold_opt,
+                value_unit=value_unit,
+                accepted_qflags=qflags_set,
+                station_ids=station_set,
+                duplicate_policy=duplicate_policy,
+                null_policy=null_policy,
+            ):
+                csb = execute_sql_sandboxed(
+                    sql=validated.normalized_sql,
+                    table_name=table_name,
+                    columns=columns,
+                    rows=case.rows,
+                    timeout_seconds=min(timeout_seconds, 5),
+                    memory_mb=memory_mb,
+                    cancel_event=cancel_event,
+                    runner_url=runner_url,
+                    runner_secret=runner_secret,
                 )
                 if not csb.ok:
                     adversarial_results.append(

@@ -23,36 +23,16 @@ def create_axiara_engine(database_url: str, pool_size: int = 10, max_overflow: i
         pool_size=pool_size,
         max_overflow=max_overflow,
         pool_pre_ping=True,
-        connect_args={
-            "options": (
-                "-c statement_timeout=30000 "
-                "-c lock_timeout=5000 "
-                "-c idle_in_transaction_session_timeout=30000"
-            )
-        },
         future=True,
     )
 
-    @event.listens_for(engine, "reset")
-    def _reset_rls_on_checkin(dbapi_conn, connection_record, reset_state) -> None:
-        # Defense in depth: ensure no session-level RLS GUC survives checkin,
-        # without ever leaving a psycopg3 connection idle-in-transaction.
-        if getattr(reset_state, "terminate_only", False):
-            return
-        try:
-            if not getattr(reset_state, "transaction_was_reset", False):
-                dbapi_conn.rollback()
-            prev_ac = dbapi_conn.autocommit
-            dbapi_conn.autocommit = True
-            try:
-                with dbapi_conn.cursor() as cur:
-                    cur.execute("RESET app.tenant_id")
-                    cur.execute("RESET app.actor_id")
-            finally:
-                dbapi_conn.autocommit = prev_ac
-        except Exception as exc:
-            logger.warning("RLS pool reset failed; invalidating connection (%s)", type(exc).__name__)
-            connection_record.invalidate(exc)
+    @event.listens_for(engine, "begin")
+    def _transaction_limits(connection) -> None:
+        # Transaction-local settings work with PgBouncer transaction pooling.
+        # Startup options and session-level RESET are not portable to poolers.
+        connection.exec_driver_sql("SET LOCAL statement_timeout = '30s'")
+        connection.exec_driver_sql("SET LOCAL lock_timeout = '5s'")
+        connection.exec_driver_sql("SET LOCAL idle_in_transaction_session_timeout = '30s'")
 
     return engine
 

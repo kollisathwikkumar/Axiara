@@ -36,7 +36,7 @@ class SqlContractSpec(StrictModel):
     table_name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$", default="observations")
     columns: list[SqlColumnSpec] = Field(min_length=1, max_length=64)
     candidate_sql: str = Field(min_length=1, max_length=8192)
-    oracle_kind: Literal["ghcn_fraction_exceeding", "generic_metric", "none"] = "none"
+    oracle_kind: Literal["ghcn_fraction_exceeding", "ghcn_contract", "generic_metric", "none"] = "none"
     result_column: str = Field(default="", max_length=64)
     tolerance: float = Field(default=1e-6, ge=0.0, le=1.0)
     # Semantics for ambiguity & contract enforcement
@@ -50,6 +50,11 @@ class SqlContractSpec(StrictModel):
     threshold_celsius: float | None = None
     accepted_qflags: list[str] | None = None
     value_unit: str = Field(default="tenths_c", max_length=32)
+    metric: Literal["fraction", "count", "avg", "sum", "min", "max"] | None = None
+    comparison: Literal[">", ">=", "<", "<=", "=", "!="] | None = None
+    element: str | None = Field(default=None, max_length=16)
+    threshold_input: float | None = None
+    threshold_input_unit: str | None = Field(default=None, max_length=16)
     # Optional generic metric fields
     metric_col: str | None = Field(default=None, max_length=64)
     agg: Literal["count", "sum", "avg", "ratio_gt"] | None = None

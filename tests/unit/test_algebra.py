@@ -122,3 +122,16 @@ def test_isolated_subprocess_worker() -> None:
         timeout_seconds=10,
     )
     assert report.status == "PROVED_SCOPED"
+
+
+def test_variable_domain_scopes_both_candidate_and_original() -> None:
+    report = verify_algebra_claim(variable='x', parameters=[], predicate='x^2 = 4', domain_constraints=['x > 0'], candidate_branches=[SolutionBranch(guard='true',kind='expression',solution_expr='2')])
+    assert report.status == 'PROVED_SCOPED'
+
+
+def test_contradictory_domain_rejected() -> None:
+    import pytest
+
+    from axiara.core.errors import ValidationError
+    with pytest.raises(ValidationError):
+        verify_algebra_claim(variable='x', parameters=[], predicate='x=1', domain_constraints=['x>0','x<0'], candidate_branches=[SolutionBranch(guard='true',kind='expression',solution_expr='2')])

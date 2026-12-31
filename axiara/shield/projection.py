@@ -1,8 +1,9 @@
 """Axiara Shield positive allowlist projection.
 
 Default-deny: only explicitly allowlisted, typed, syntax-validated fields survive projection.
-Raw documents, raw rows, identifiers, tenant IDs, internal URLs, and arbitrary free text
-are NEVER forwarded to DeepSeek.
+Structured projections exclude raw documents, rows, identifiers, tenant IDs,
+internal URLs and arbitrary free text. Public chat is a separate, explicitly
+opted-in path subject to classification and Shield scanning.
 """
 
 from __future__ import annotations
@@ -111,6 +112,19 @@ class SqlAbstractProjection(StrictModel):
     operation_hint: Literal["count", "sum", "avg", "ratio", "filter", "group_agg"] = "ratio"
     null_policy: Literal["exclude", "error", "include"] = "exclude"
     failed_obligation: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_]{1,64}$")
+
+
+class PublicChatTurn(StrictModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class PublicChatEnvelope(StrictModel):
+    """Explicit opt-in only: public conversational text, not a structured projection."""
+
+    policy_version: int = Field(ge=1)
+    history: list[PublicChatTurn] = Field(default_factory=list, max_length=20)
+    prompt: str = Field(min_length=1, max_length=4000)
 
 
 class ApprovedEgressEnvelope(StrictModel):

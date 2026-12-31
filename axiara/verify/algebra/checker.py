@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import Any, Literal
 
@@ -84,6 +84,7 @@ class AlgebraCheckReport:
     obligations: list[ObligationResult]
     sympy_summary: dict[str, Any]
     canonical_encoding: dict[str, Any]
+    branch_overlaps: list[str] = field(default_factory=list)
 
 
 def _frac_to_z3(frac: Fraction) -> z3.ArithRef:
@@ -326,7 +327,7 @@ def verify_algebra_claim(
         raise ValidationError("ALGEBRA_VAR_PARAM_CONFLICT", "Variable cannot also be listed as a parameter")
 
     pred_ast = parse_formula(predicate, allowed_symbols=all_symbols)
-    domain_asts = [parse_formula(d, allowed_symbols=param_set) for d in domain_constraints]
+    domain_asts = [parse_formula(d, allowed_symbols=all_symbols) for d in domain_constraints]
     denom_asts = collect_denominators_formula(pred_ast)
     denom_strs = [format_expr(d) for d in denom_asts]
 
@@ -355,6 +356,9 @@ def verify_algebra_claim(
     # Kleene 3-valued domain & predicate encodings
     z3_domain_true_clauses = [_formula_to_z3_kleene(d, z3_vars)[0] for d in domain_asts]
     z3_domain = z3.And(*z3_domain_true_clauses) if z3_domain_true_clauses else z3.BoolVal(True)
+    domain_verdict, _ = _check_z3(z3_domain, timeout_ms=max(250, timeout_seconds * 1000))
+    if domain_verdict != "sat":
+        raise ValidationError("ALGEBRA_DOMAIN_INCONSISTENT_OR_UNKNOWN", "Assumptions are inconsistent or could not be checked")
     z3_pred_true, _z3_pred_false = _formula_to_z3_kleene(pred_ast, z3_vars)
 
     z3_guards: list[z3.BoolRef] = []
@@ -393,6 +397,15 @@ def verify_algebra_claim(
         obligation_specs.append(
             ("branch_expr_defined", z3.And(z3_domain, z3.Or(*z3_branch_undef_violations)))
         )
+
+    # Informational check for overlapping parameter guards (does not affect soundness).
+    branch_overlaps: list[str] = []
+    if len(z3_guards) > 1:
+        for i in range(len(z3_guards)):
+            for j in range(i + 1, len(z3_guards)):
+                ov_verdict, _ = _check_z3(z3.And(z3_domain, z3_guards[i], z3_guards[j]), timeout_ms=250)
+                if ov_verdict == "sat":
+                    branch_overlaps.append(f"branch_{i}_and_branch_{j}")
 
     per_obl_ms = max(int((timeout_seconds * 1000) / len(obligation_specs)), 250)
     obligations: list[ObligationResult] = []
@@ -522,4 +535,5 @@ def verify_algebra_claim(
             "used_symbols": sorted(used_syms),
             "real_domain": True,
         },
+        branch_overlaps=branch_overlaps,
     )

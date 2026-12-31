@@ -28,6 +28,7 @@ def mint_dev_token(
     email: str | None = None,
     display_name: str | None = None,
     ttl_minutes: int = 60,
+    auth_time: int | None = None,
 ) -> str:
     """Mint an HS256 token strictly for non-production development and tests."""
     if settings.env in ("staging", "production") or not settings.enable_dev_auth or settings.oidc_jwks_url:
@@ -40,6 +41,7 @@ def mint_dev_token(
         "aud": settings.oidc_audience,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=bounded_ttl)).timestamp()),
+        "auth_time": int(now.timestamp()) if auth_time is None else int(auth_time),
     }
     if email:
         payload["email"] = email
@@ -99,11 +101,19 @@ def verify_bearer_token(token: str, settings: Settings) -> Principal:
         raise AuthenticationError("INVALID_TOKEN_SUB", "Token subject is missing")
 
     iat_val = claims.get("iat")
-    issued_at = datetime.fromtimestamp(int(iat_val), tz=UTC) if isinstance(iat_val, (int, float)) else None
+    issued_at = datetime.fromtimestamp(int(iat_val), tz=UTC) if isinstance(iat_val, (int, float)) and not isinstance(iat_val, bool) else None
+    raw_auth_time = claims.get("auth_time")
+    auth_time_dt: datetime | None = None
+    if isinstance(raw_auth_time, (int, float)) and not isinstance(raw_auth_time, bool):
+        at_ts = int(raw_auth_time)
+        if at_ts <= 0 or at_ts > int(datetime.now(UTC).timestamp()) + 5:
+            raise AuthenticationError("INVALID_AUTH_TIME", "Token auth_time claim is invalid")
+        auth_time_dt = datetime.fromtimestamp(at_ts, tz=UTC)
     return Principal(
         user_id=sub.strip(),
         email=claims.get("email") if isinstance(claims.get("email"), str) else None,
         display_name=claims.get("name") if isinstance(claims.get("name"), str) else None,
         auth_method=auth_method,  # type: ignore[arg-type]
         issued_at=issued_at,
+        auth_time=auth_time_dt,
     )

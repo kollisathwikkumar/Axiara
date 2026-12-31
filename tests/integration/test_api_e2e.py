@@ -110,6 +110,7 @@ def test_algebra_full_lifecycle_disprove_repair_export_sse(client: TestClient) -
             },
             "local_only": True,
             "execute_sync": True,
+            "approve_revision": True,
         },
     )
     assert rev_resp.status_code == 201
@@ -210,6 +211,7 @@ def test_sql_ghcn_lifecycle_and_snapshot_invalidation(client: TestClient) -> Non
     )
     assert c_resp.status_code == 201, c_resp.text
     contract_id = c_resp.json()["id"]
+    assert client.post(f"/v1/contracts/{contract_id}/approve", headers=hdrs, json={"decision": "approved"}).status_code == 200
 
     run_resp = client.post(
         "/v1/runs",
@@ -288,3 +290,60 @@ def test_rbac_viewer_cannot_mutate_and_privacy_preview_works(client: TestClient)
     aud = client.get("/v1/audit-events", headers=owner_hdrs)
     assert aud.status_code == 200
     assert len(aud.json()["events"]) >= 2
+
+
+def test_sources_list_provenance_format_mismatch_and_snapshot_history(client: TestClient) -> None:
+    owner = f"src_{uuid4().hex[:6]}"
+    ws = create_workspace_for(client, owner, f"src-{uuid4().hex[:6]}", "Sources Test")
+    hdrs = auth_headers(owner, workspace_id=ws["id"])
+
+    reg = client.post(
+        "/v1/sources",
+        headers=hdrs,
+        json={
+            "slug": "weather-prod",
+            "name": "Weather Prod",
+            "connector_id": "noaa_ghcn_daily",
+            "owner": "climate-team",
+            "license": "internal-only",
+            "access_scope": "internal",
+            "origin_kind": "production",
+        },
+    )
+    assert reg.status_code == 201, reg.text
+    src_id = reg.json()["id"]
+
+    listed = client.get("/v1/sources", headers=hdrs).json()["sources"]
+    assert listed[0]["owner"] == "climate-team"
+    assert listed[0]["access_scope"] == "internal"
+
+    # Format mismatch rejected
+    bad_fmt = client.post(
+        f"/v1/sources/{src_id}/ingestions",
+        headers=hdrs,
+        json={"format_kind": "json", "inline_content": "[]", "origin_kind": "production"},
+    )
+    assert bad_fmt.status_code == 422
+    assert bad_fmt.json()["reason_code"] == "SOURCE_FORMAT_MISMATCH"
+
+    # Ingest CSV with an identical duplicate key and verify snapshot history endpoint persists quality report
+    csv_data = (
+        "station_id,obs_date,element,value,qflag\n"
+        "S1,2024-07-15,TMAX,320,\n"
+        "S1,2024-07-15,TMAX,320,\n"
+    )
+    ing = client.post(
+        f"/v1/sources/{src_id}/ingestions",
+        headers=hdrs,
+        json={"format_kind": "csv", "inline_content": csv_data, "origin_kind": "production"},
+    )
+    assert ing.status_code == 201, ing.text
+    assert ing.json()["quality_report"]["duplicate_key_count"] == 1
+    assert ing.json()["quality_report"]["passed_strict_checks"] is False
+
+    history = client.get(f"/v1/sources/{src_id}/snapshots", headers=hdrs)
+    assert history.status_code == 200, history.text
+    snaps = history.json()["snapshots"]
+    assert len(snaps) == 1
+    assert snaps[0]["id"] == ing.json()["id"]
+    assert snaps[0]["quality_report"]["duplicate_key_count"] == 1

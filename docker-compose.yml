@@ -15,26 +15,90 @@ services:
     networks:
       - internal
 
+  checker:
+    build:
+      context: .
+      target: checker
+    environment:
+      AXIARA_CHECKER_RUNNER_SECRET: ${AXIARA_CHECKER_RUNNER_SECRET:?set AXIARA_CHECKER_RUNNER_SECRET}
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 768m
+    cpus: 1.0
+    # Strictly isolated network: zero DB, zero B2, zero internet egress!
+    networks:
+      - checker-internal
+
+  egress-gateway:
+    build:
+      context: .
+      target: egress-gateway
+    environment:
+      AXIARA_ENV: ${AXIARA_ENV:-staging}
+      AXIARA_DATABASE_URL: ${AXIARA_DATABASE_URL:?set AXIARA_DATABASE_URL}
+      AXIARA_GATEWAY_QUOTA_BACKEND: postgres
+      AXIARA_GATEWAY_SHARED_SECRET: ${AXIARA_GATEWAY_SHARED_SECRET:?set AXIARA_GATEWAY_SHARED_SECRET}
+      AXIARA_DEEPSEEK_API_KEY: ${AXIARA_DEEPSEEK_API_KEY:-}
+      AXIARA_DEEPSEEK_BASE_URL: ${AXIARA_DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # ONLY service permitted external egress to api.deepseek.com.
+    networks:
+      - internal
+      - provider-egress
+
   api:
     build:
       context: .
       target: api
     env_file:
       - .env
+    environment:
+      AXIARA_SANDBOX_BACKEND: remote_runner
+      AXIARA_CHECKER_RUNNER_URL: http://checker:8090
+      AXIARA_PROVIDER_GATEWAY_URL: http://egress-gateway:8091
+      AXIARA_GATEWAY_QUOTA_BACKEND: postgres
+      AXIARA_OBJECT_STORE_DIR: /data/storage
+      # Provider API keys reside exclusively in egress-gateway.
+      AXIARA_DEEPSEEK_API_KEY: ""
     depends_on:
       postgres:
         condition: service_healthy
+      checker:
+        condition: service_started
+      egress-gateway:
+        condition: service_started
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - storage:/data/storage
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
+    # Attach api-ingress solely for host port / reverse-proxy ingress (and B2/ingestion egress in prod).
+    # DeepSeek credentials remain exclusively in egress-gateway; api refuses direct provider calls.
     networks:
+      - api-ingress
       - internal
+      - checker-internal
 
   worker:
     build:
@@ -42,23 +106,40 @@ services:
       target: worker
     env_file:
       - .env
+    environment:
+      AXIARA_SANDBOX_BACKEND: remote_runner
+      AXIARA_CHECKER_RUNNER_URL: http://checker:8090
+      AXIARA_PROVIDER_GATEWAY_URL: http://egress-gateway:8091
+      AXIARA_GATEWAY_QUOTA_BACKEND: postgres
+      AXIARA_OBJECT_STORE_DIR: /data/storage
+      # Provider API keys reside exclusively in egress-gateway.
+      AXIARA_DEEPSEEK_API_KEY: ""
     depends_on:
       postgres:
         condition: service_healthy
+      checker:
+        condition: service_started
     volumes:
       - storage:/data/storage
     read_only: true
     tmpfs:
-      - /tmp
+      - /tmp:size=64m,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     networks:
       - internal
+      - checker-internal
 
 volumes:
   pgdata:
   storage:
 
 networks:
+  api-ingress:
   internal:
     internal: true
+  checker-internal:
+    internal: true
+  provider-egress:

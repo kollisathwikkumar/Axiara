@@ -131,5 +131,6 @@ class Principal(BaseModel):
     user_id: str = Field(min_length=1, max_length=256)
     email: str | None = None
     display_name: str | None = None
-    auth_method: Literal["oidc_jwks", "dev_jwt"] = "oidc_jwks"
+    auth_method: Literal["oidc_jwks", "dev_jwt", "service_assertion"] = "oidc_jwks"
     issued_at: datetime | None = None
+    auth_time: datetime | None = None

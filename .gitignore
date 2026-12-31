@@ -25,3 +25,13 @@ frontend/*.tsbuildinfo
 frontend/.env
 frontend/.env.*
 !frontend/.env.example
+
+# Cloudflare local build state and dependencies
+cloudflare/node_modules/
+cloudflare/.cloudflare/
+cloudflare/.dev.vars*
+
+# Local deployment and video build artifacts
+frontend/.wrangler/
+launch-video/node_modules/
+launch-video/out/

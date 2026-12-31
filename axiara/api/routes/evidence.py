@@ -16,17 +16,33 @@ from axiara.core.errors import NotFoundError, PolicyDeniedError, ValidationError
 from axiara.core.types import OriginKind
 from axiara.db.models import Artifact, CheckRecord, Claim, Evidence, LineageEdge
 from axiara.db.session import get_db
-from axiara.storage.object_store import LocalObjectStore
+from axiara.storage.factory import create_object_store
 from axiara.storage.signed_urls import verify_signed_download_token
 from axiara.trace.audit import log_audit_event
+from axiara.trace.manifests import verify_manifest_with_keyring
 
 router = APIRouter(prefix="/v1", tags=["evidence"])
+
+
+def _signature_status(ev: Evidence, settings: Settings) -> str:
+    if not ev.manifest_signature:
+        return "unsigned_legacy"
+    if not settings.enable_manifest_signing:
+        return "unverified_verifier_disabled"
+    ring = settings.parse_signing_keyring()
+    if ev.signing_key_id is not None and ev.signing_key_id not in ring:
+        return "unknown_key"
+    ok = verify_manifest_with_keyring(
+        ring, ev.payload_json, ev.manifest_signature, key_id=ev.signing_key_id
+    )
+    return "signed_verified" if ok else "invalid"
 
 
 @router.get("/claims/{claim_id}/evidence")
 def get_claim_evidence(
     claim_id: UUID,
     ctx: TenantContext = Depends(get_tenant_context),
+    settings: Settings = Depends(get_settings),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
     require_permission(ctx.role, Permission.EVIDENCE_READ)
@@ -80,6 +96,8 @@ def get_claim_evidence(
                 "evidence_kind": ev.evidence_kind,
                 "content_hash": ev.content_hash,
                 "manifest_signature": ev.manifest_signature,
+                "signing_key_id": ev.signing_key_id,
+                "signature_status": _signature_status(ev, settings),
                 "is_stale": ev.is_stale,
                 "payload": ev.payload_json,
             }
@@ -108,12 +126,14 @@ def download_artifact(
 ) -> Response:
     """Authorized download requiring BOTH workspace membership AND valid short-lived signed token."""
     require_permission(ctx.role, Permission.EVIDENCE_READ)
+    dl_ring = settings.parse_signing_keyring()
     expected_sha = verify_signed_download_token(
         secret=settings.signing_secret,
         token=token,
         expected_tenant_id=ctx.tenant_id,
         expected_artifact_id=artifact_id,
         expected_user_id=ctx.principal.user_id,
+        keyring=dl_ring,
     )
     art = db.get(Artifact, artifact_id)
     if art is None or art.tenant_id != ctx.tenant_id or art.deleted_at is not None:
@@ -123,7 +143,7 @@ def download_artifact(
     if expected_sha != art.content_hash:
         raise ValidationError("ARTIFACT_HASH_MISMATCH", "Download token hash does not match stored artifact metadata")
 
-    store = LocalObjectStore(settings.object_store_dir)
+    store = create_object_store(settings)
     store.assert_tenant_ref(art.object_ref, str(ctx.tenant_id))
     data = store.get_bytes(art.object_ref, expected_sha256=art.content_hash)
     content_type = art.content_type

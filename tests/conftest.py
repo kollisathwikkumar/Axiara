@@ -17,7 +17,9 @@ from axiara.auth.oidc import mint_dev_token
 from axiara.config import reset_settings_cache
 from axiara.db.session import configure_database
 
-TEST_DB_NAME = "axiara_test"
+TEST_DB_NAME = os.environ.get("AXIARA_TEST_DB_NAME", "axiara_test")
+if not __import__("re").fullmatch(r"axiara_test(?:_[a-z0-9_]+)?", TEST_DB_NAME):
+    raise ValueError("Invalid isolated test database name")
 MIGRATOR_ROLE = "axiara_migrator_test"
 MIGRATOR_PW = "axiara_mig_pw_local"
 APP_ROLE = "axiara_app_test"
@@ -70,7 +72,9 @@ def _bootstrap_test_db() -> tuple[str, str]:
     ):
         cur.execute(f"GRANT USAGE ON SCHEMA public TO {APP_ROLE}")
         cur.execute(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {APP_ROLE}")
+        cur.execute(f"REVOKE ALL ON TABLE task_queue_index FROM {APP_ROLE}")
         cur.execute(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {APP_ROLE}")
+        cur.execute(f"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO {APP_ROLE}")
 
     return mig_url, app_url
 

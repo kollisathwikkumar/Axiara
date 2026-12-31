@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -38,6 +38,7 @@ def get_privacy_policy(
         return {
             "version": 1,
             "allow_external_inference": False,
+            "allow_public_chat": False,
             "allowed_classifications": ["public"],
             "allow_exact_math_coefficients": False,
             "allow_abstract_sql_schema": False,
@@ -46,6 +47,7 @@ def get_privacy_policy(
     return {
         "version": pol.version,
         "allow_external_inference": pol.allow_external_inference,
+        "allow_public_chat": pol.allow_public_chat,
         "allowed_classifications": pol.allowed_classifications,
         "allow_exact_math_coefficients": pol.allow_exact_math_coefficients,
         "allow_abstract_sql_schema": pol.allow_abstract_sql_schema,
@@ -70,6 +72,7 @@ def update_privacy_policy(
         tenant_id=ctx.tenant_id,
         version=next_ver,
         allow_external_inference=body.allow_external_inference,
+        allow_public_chat=body.allow_public_chat,
         allowed_classifications=list(body.allowed_classifications),
         allow_exact_math_coefficients=body.allow_exact_math_coefficients,
         allow_abstract_sql_schema=body.allow_abstract_sql_schema,
@@ -91,6 +94,7 @@ def update_privacy_policy(
     payload = {
         "version": pol.version,
         "allow_external_inference": pol.allow_external_inference,
+        "allow_public_chat": pol.allow_public_chat,
         "allowed_classifications": pol.allowed_classifications,
         "allow_exact_math_coefficients": pol.allow_exact_math_coefficients,
         "allow_abstract_sql_schema": pol.allow_abstract_sql_schema,
@@ -117,6 +121,7 @@ def preview_egress_projection(
             allow_exact_math_coefficients=pol_row.allow_exact_math_coefficients,
             allow_abstract_sql_schema=pol_row.allow_abstract_sql_schema,
             retention_days=pol_row.retention_days,
+            allow_public_chat=pol_row.allow_public_chat,
         )
         if pol_row is not None
         else PolicyConfig()
@@ -166,6 +171,8 @@ def preview_egress_projection(
 
 @router.get("/privacy/decisions")
 def list_privacy_decisions(
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ) -> dict[str, list[dict[str, object]]]:
@@ -173,8 +180,9 @@ def list_privacy_decisions(
     rows = db.execute(
         select(PrivacyDecisionRecord)
         .where(PrivacyDecisionRecord.tenant_id == ctx.tenant_id)
-        .order_by(PrivacyDecisionRecord.created_at.desc())
-        .limit(100)
+        .order_by(PrivacyDecisionRecord.created_at.desc(), PrivacyDecisionRecord.id.desc())
+        .offset(offset)
+        .limit(limit)
     ).scalars().all()
     return {
         "decisions": [
@@ -197,6 +205,8 @@ def list_privacy_decisions(
 
 @router.get("/audit-events")
 def list_audit_events(
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     ctx: TenantContext = Depends(get_tenant_context),
     db: Session = Depends(get_db),
 ) -> dict[str, list[dict[str, object]]]:
@@ -204,8 +214,9 @@ def list_audit_events(
     rows = db.execute(
         select(AuditEvent)
         .where(AuditEvent.tenant_id == ctx.tenant_id)
-        .order_by(AuditEvent.created_at.desc())
-        .limit(200)
+        .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+        .offset(offset)
+        .limit(limit)
     ).scalars().all()
     return {
         "events": [

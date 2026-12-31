@@ -28,8 +28,20 @@ class MembershipCreateRequest(StrictModel):
     email: str | None = Field(default=None, max_length=320)
 
 
+class OwnerTransferRequest(StrictModel):
+    new_owner_user_id: str = Field(min_length=1, max_length=256)
+    confirm_slug: str = Field(min_length=1, max_length=128)
+    keep_previous_owner_role: Literal["admin", "reviewer", "analyst", "viewer"] = "admin"
+
+
+class WorkspaceSettingsPatchRequest(StrictModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    llm_model: str | None = Field(default=None, min_length=1, max_length=64)
+
+
 class PrivacyPolicyUpdateRequest(StrictModel):
     allow_external_inference: bool = False
+    allow_public_chat: bool = False
     allowed_classifications: list[Literal["public", "internal"]] = Field(default=["public"])
     allow_exact_math_coefficients: bool = False
     allow_abstract_sql_schema: bool = False
@@ -91,9 +103,11 @@ class RunCreateRequest(StrictModel):
 
 class RevisionCreateRequest(StrictModel):
     title: str | None = Field(default=None, max_length=256)
+    change_summary: str | None = Field(default=None, max_length=512)
     revised_spec: dict[str, Any]
     local_only: bool = True
     execute_sync: bool = True
+    approve_revision: bool = False
 
 
 class ExportCreateRequest(StrictModel):

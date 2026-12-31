@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from axiara.core.errors import StaleLeaseError
@@ -20,9 +20,31 @@ def acquire_task_lease(
     tenant_id: UUID,
     worker_id: str,
     lease_seconds: int = 60,
+    max_tenant_concurrent: int | None = None,
 ) -> Task | None:
-    """Atomically acquire a PENDING or expired LEASED task using FOR UPDATE SKIP LOCKED."""
+    """Atomically acquire a PENDING or expired LEASED task using FOR UPDATE SKIP LOCKED.
+
+    Enforces `max_tenant_concurrent` active non-expired leased tasks when provided.
+    """
     now = datetime.now(UTC)
+    if max_tenant_concurrent is not None and max_tenant_concurrent > 0:
+        active_leased = int(
+            db.execute(
+                select(func.count(Task.id)).where(
+                    Task.tenant_id == tenant_id,
+                    Task.status == TaskStatus.LEASED.value,
+                    or_(Task.lease_until.is_(None), Task.lease_until >= now),
+                )
+            ).scalar_one()
+        )
+        if active_leased >= max_tenant_concurrent:
+            return None
+
+    active_run = select(Run.id).where(
+        Run.tenant_id == tenant_id,
+        Run.id == Task.run_id,
+        Run.cancel_requested.is_(False),
+    ).exists()
     task = db.execute(
         select(Task)
         .where(
@@ -32,6 +54,7 @@ def acquire_task_lease(
                 and_(Task.status == TaskStatus.LEASED.value, Task.lease_until < now),
             ),
             Task.attempt_no < Task.max_attempts,
+            active_run,
         )
         .order_by(Task.created_at.asc(), Task.id.asc())
         .limit(1)

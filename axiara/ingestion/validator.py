@@ -40,7 +40,7 @@ def validate_dataset_quality(
                 missing_counts[field] += 1
         for field, (lo, hi) in ranges.items():
             val = row.get(field)
-            if val is None or val == "":
+            if val is None or (isinstance(val, str) and val.strip() == ""):
                 continue
             try:
                 num = float(val)
@@ -70,7 +70,8 @@ def validate_dataset_quality(
             else:
                 seen[key] = row
 
-    passed = len(anomalies) == 0 and not has_conflicts
+    missing_total = sum(missing_counts.values())
+    passed = len(anomalies) == 0 and not has_conflicts and missing_total == 0 and dup_count == 0
     return QualityReport(
         row_count=len(rows),
         missing_counts=missing_counts,

@@ -206,7 +206,7 @@ function NewVerificationContent() {
     },
     onSuccess: (run) => {
       queryClient.invalidateQueries({ queryKey: ["runs", workspaceId] });
-      router.push(`/runs/${run.id}`);
+      router.push(`/runs/view?id=${encodeURIComponent(run.id)}`);
     },
     onError: (err) => {
       setErrorMsg(err instanceof Error ? err.message : "Verification submission failed");
@@ -217,9 +217,9 @@ function NewVerificationContent() {
     <div className="grid gap-8 lg:grid-cols-12">
       <div className="min-w-0 space-y-6 lg:col-span-8">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">New Verification</h1>
+          <h1 className="text-2xl font-semibold tracking-tight">Check a proposed answer</h1>
           <p className="mt-1 text-sm text-[var(--ink-secondary)]">
-            Create a typed contract, preview outbound privacy projection via Axiara Shield, and run independent checks.
+            Describe the problem and the answer you want to check. Axiara runs independent checks against the assumptions you provide.
           </p>
         </div>
 
@@ -239,7 +239,7 @@ function NewVerificationContent() {
                     adapter === kind ? "bg-[var(--ink)] text-white" : "text-[var(--ink-secondary)] hover:text-[var(--ink)]"
                   }`}
                 >
-                  {kind === "algebra" ? "Algebra (Z3 + SymPy)" : "SQL / Data (DuckDB)"}
+                  {kind === "algebra" ? "Math equation" : "SQL / data"}
                 </button>
               ))}
             </div>
@@ -250,14 +250,14 @@ function NewVerificationContent() {
                   onClick={loadUnguardedExample}
                   className="btn-press rounded-md border border-[var(--line)] px-2.5 py-1.5 text-xs text-[var(--ink-secondary)] hover:border-[var(--ink)] hover:text-[var(--ink)]"
                 >
-                  Load example: unguarded
+                  Try an answer with a missing case
                 </button>
                 <button
                   type="button"
                   onClick={loadRepairedExample}
                   className="btn-press rounded-md border border-[var(--line)] px-2.5 py-1.5 text-xs text-[var(--ink-secondary)] hover:border-[var(--ink)] hover:text-[var(--ink)]"
                 >
-                  Load example: repaired
+                  Try the corrected answer
                 </button>
               </div>
             )}
@@ -265,8 +265,8 @@ function NewVerificationContent() {
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium text-[var(--ink-secondary)]">Contract title</label>
-              <input
+              <label htmlFor="contract-title" className="block text-xs font-medium text-[var(--ink-secondary)]">Name this check</label>
+              <input id="contract-title"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="mt-1 h-10 w-full rounded-md border border-[var(--line)] px-3 text-sm"
@@ -274,8 +274,8 @@ function NewVerificationContent() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[var(--ink-secondary)]">Data classification</label>
-              <select
+              <label htmlFor="contract-classification" className="block text-xs font-medium text-[var(--ink-secondary)]">Data classification</label>
+              <select id="contract-classification"
                 value={classification}
                 onChange={(e) => setClassification(e.target.value as typeof classification)}
                 className="mt-1 h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm"
@@ -295,7 +295,7 @@ function NewVerificationContent() {
                   onChange={(e) => setLocalOnly(e.target.checked)}
                   className="h-4 w-4 rounded border-[var(--line-strong)]"
                 />
-                <span>Local-only mode (no external AI egress)</span>
+                <span>Keep this check local (no external AI)</span>
               </label>
               <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--ink-secondary)]">
                 <input
@@ -304,25 +304,26 @@ function NewVerificationContent() {
                   onChange={(e) => setAutoApprove(e.target.checked)}
                   className="h-3.5 w-3.5 rounded border-[var(--line-strong)]"
                 />
-                <span>Explicitly approve contract assumptions on submit</span>
+                <span>I approve these assumptions for this check</span>
               </label>
             </div>
           </div>
 
           {adapter === "algebra" ? (
             <div className="space-y-4 border-t border-[var(--line)] pt-5">
+              <div><h2 className="text-sm font-semibold">Describe the equation</h2><p className="mt-1 text-xs text-[var(--ink-muted)]">Enter the original equation, its variables, and the answer you want to test. Add conditions wherever an answer only applies in certain cases.</p></div>
               <div className="grid gap-4 sm:grid-cols-3">
                 <div>
-                  <label className="block text-xs font-medium text-[var(--ink-secondary)]">Unknown variable</label>
-                  <input
+                  <label htmlFor="algebra-variable" className="block text-xs font-medium text-[var(--ink-secondary)]">Unknown variable</label>
+                  <input id="algebra-variable"
                     value={variable}
                     onChange={(e) => setVariable(e.target.value)}
                     className="mt-1 h-10 w-full rounded-md border border-[var(--line)] px-3 font-mono text-sm"
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-[var(--ink-secondary)]">Parameters (comma-separated)</label>
-                  <input
+                  <label htmlFor="algebra-parameters" className="block text-xs font-medium text-[var(--ink-secondary)]">Parameters (comma-separated)</label>
+                  <input id="algebra-parameters"
                     value={parameters}
                     onChange={(e) => setParameters(e.target.value)}
                     className="mt-1 h-10 w-full rounded-md border border-[var(--line)] px-3 font-mono text-sm"
@@ -332,8 +333,8 @@ function NewVerificationContent() {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[var(--ink-secondary)]">Original equation / predicate</label>
-                <input
+                <label htmlFor="algebra-predicate" className="block text-xs font-medium text-[var(--ink-secondary)]">Equation to check</label>
+                <input id="algebra-predicate"
                   value={predicate}
                   onChange={(e) => setPredicate(e.target.value)}
                   className="mt-1 h-10 w-full rounded-md border border-[var(--line)] px-3 font-mono text-sm"
@@ -342,10 +343,10 @@ function NewVerificationContent() {
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-medium text-[var(--ink-secondary)]">
-                    Parameter domain constraints (one per line)
+                  <label htmlFor="algebra-domains" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                    Limits on parameters (one per line)
                   </label>
-                  <textarea
+                  <textarea id="algebra-domains"
                     rows={2}
                     value={domains}
                     onChange={(e) => setDomains(e.target.value)}
@@ -354,10 +355,10 @@ function NewVerificationContent() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[var(--ink-secondary)]">
-                    Recorded assumptions (one per line)
+                  <label htmlFor="algebra-assumptions" className="block text-xs font-medium text-[var(--ink-secondary)]">
+                    Assumptions (one per line)
                   </label>
-                  <textarea
+                  <textarea id="algebra-assumptions"
                     rows={2}
                     value={assumptions}
                     onChange={(e) => setAssumptions(e.target.value)}
@@ -369,7 +370,7 @@ function NewVerificationContent() {
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-medium text-[var(--ink-secondary)]">
-                    Candidate guarded solution branches
+                    Proposed answers and when they apply
                   </label>
                   <button
                     type="button"
@@ -426,6 +427,7 @@ function NewVerificationContent() {
                     {branches.length > 1 && (
                       <button
                         type="button"
+                        aria-label={`Remove branch ${idx + 1}`}
                         onClick={() => setBranches((prev) => prev.filter((_, i) => i !== idx))}
                         className="h-9 rounded-md border border-[var(--line)] text-xs text-[var(--ink-muted)] hover:text-[var(--disproved)] sm:col-span-1"
                       >
@@ -440,8 +442,8 @@ function NewVerificationContent() {
             <div className="space-y-4 border-t border-[var(--line)] pt-5">
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-medium text-[var(--ink-secondary)]">Approved snapshot ID</label>
-                  <input
+                  <label htmlFor="sql-snapshot" className="block text-xs font-medium text-[var(--ink-secondary)]">Approved snapshot ID</label>
+                  <input id="sql-snapshot"
                     value={snapshotId}
                     onChange={(e) => setSnapshotId(e.target.value)}
                     placeholder="Paste UUID from Sources page"
@@ -449,8 +451,8 @@ function NewVerificationContent() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[var(--ink-secondary)]">Independent oracle</label>
-                  <select
+                  <label htmlFor="sql-oracle" className="block text-xs font-medium text-[var(--ink-secondary)]">Independent oracle</label>
+                  <select id="sql-oracle"
                     value={oracleKind}
                     onChange={(e) => setOracleKind(e.target.value as typeof oracleKind)}
                     className="mt-1 h-10 w-full rounded-md border border-[var(--line)] bg-[var(--surface)] px-3 text-sm"
@@ -463,30 +465,32 @@ function NewVerificationContent() {
               </div>
               <div className="grid gap-4 sm:grid-cols-3">
                 <div>
-                  <label className="block text-xs font-medium text-[var(--ink-secondary)]">Table alias</label>
-                  <input
+                  <label htmlFor="sql-table" className="block text-xs font-medium text-[var(--ink-secondary)]">Table alias</label>
+                  <input id="sql-table"
                     value={tableName}
                     onChange={(e) => setTableName(e.target.value)}
                     className="mt-1 h-9 w-full rounded-md border border-[var(--line)] px-2.5 font-mono text-xs"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[var(--ink-secondary)]">Target date</label>
-                  <input
+                  <label htmlFor="sql-date" className="block text-xs font-medium text-[var(--ink-secondary)]">Target date</label>
+                  <input id="sql-date"
                     value={targetDate}
                     onChange={(e) => setTargetDate(e.target.value)}
                     className="mt-1 h-9 w-full rounded-md border border-[var(--line)] px-2.5 font-mono text-xs"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[var(--ink-secondary)]">Result col / Threshold °C</label>
+                  <span className="block text-xs font-medium text-[var(--ink-secondary)]">Result col / Threshold °C</span>
                   <div className="mt-1 flex gap-2">
                     <input
+                      aria-label="Result column"
                       value={resultColumn}
                       onChange={(e) => setResultColumn(e.target.value)}
                       className="h-9 w-1/2 rounded-md border border-[var(--line)] px-2 font-mono text-xs"
                     />
                     <input
+                      aria-label="Threshold in degrees Celsius"
                       value={thresholdC}
                       onChange={(e) => setThresholdC(e.target.value)}
                       className="h-9 w-1/2 rounded-md border border-[var(--line)] px-2 font-mono text-xs"
@@ -495,10 +499,10 @@ function NewVerificationContent() {
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-medium text-[var(--ink-secondary)]">
+                <label htmlFor="sql-candidate" className="block text-xs font-medium text-[var(--ink-secondary)]">
                   Candidate read-only SQL (DuckDB dialect)
                 </label>
-                <textarea
+                <textarea id="sql-candidate"
                   rows={4}
                   value={candidateSql}
                   onChange={(e) => setCandidateSql(e.target.value)}
@@ -522,7 +526,7 @@ function NewVerificationContent() {
               className="btn-press inline-flex h-10 items-center gap-2 rounded-md border border-[var(--line-strong)] bg-[var(--surface)] px-4 text-sm font-medium hover:border-[var(--ink)]"
             >
               <Eye className="h-4 w-4" aria-hidden="true" />
-              Preview Shield Egress
+              Preview data sharing
             </button>
             <button
               type="button"
@@ -542,15 +546,15 @@ function NewVerificationContent() {
         <div className="sticky top-20 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-5 space-y-4">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
-            <h2 className="text-sm font-semibold">Axiara Shield Preview</h2>
+            <h2 className="text-sm font-semibold">Data sharing preview</h2>
           </div>
           <p className="body-pretty text-xs leading-relaxed text-[var(--ink-secondary)]">
-            Shows the exact allowlisted payload permitted to leave Axiara before external AI inference.
+            See what the privacy policy permits Axiara to send to an external AI provider.
           </p>
 
           {!preview ? (
             <div className="rounded-md border border-dashed border-[var(--line-strong)] bg-[var(--bg)] p-4 text-xs text-[var(--ink-muted)]">
-              Click <strong>Preview Shield Egress</strong> to inspect policy decision, detector hits, and projected payload.
+              Choose <strong>Preview data sharing</strong> to see the decision and the permitted data before running the check.
             </div>
           ) : (
             <div className="space-y-3 text-xs">
@@ -567,8 +571,8 @@ function NewVerificationContent() {
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-[var(--ink-muted)]">Egress allowed</span>
-                <span className="font-mono font-medium">{String(preview.egress_allowed)}</span>
+                <span className="text-[var(--ink-muted)]">External sharing allowed</span>
+                <span className="font-mono font-medium">{preview.egress_allowed ? "Yes" : "No"}</span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-[var(--ink-muted)]">Policy version</span>
@@ -589,7 +593,7 @@ function NewVerificationContent() {
                 </div>
               )}
               <div>
-                <p className="text-[var(--ink-muted)]">Projected payload</p>
+                <p className="text-[var(--ink-muted)]">Data permitted to be sent</p>
                 <pre className="mt-1 max-h-60 overflow-auto rounded-md border border-[var(--line)] bg-[var(--bg)] p-2.5 font-mono text-[11px]">
                   {preview.projected_payload
                     ? JSON.stringify(preview.projected_payload, null, 2)

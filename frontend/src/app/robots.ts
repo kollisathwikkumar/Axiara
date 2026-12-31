@@ -1,0 +1,18 @@
+import type { MetadataRoute } from "next";
+
+export const dynamic = "force-static";
+
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://axiara-workspace.pages.dev";
+
+export default function robots(): MetadataRoute.Robots {
+  return {
+    rules: [
+      {
+        userAgent: "*",
+        allow: ["/", "/legal/"],
+        disallow: ["/ask", "/runs", "/sources", "/new", "/privacy", "/login", "/reset-password", "/api/"],
+      },
+    ],
+    sitemap: `${SITE_URL}/sitemap.xml`,
+  };
+}

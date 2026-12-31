@@ -237,17 +237,21 @@ export function ParticleWordmark({
       pointer.active = false;
     };
 
+    let disposed = false;
+
     buildParticles();
     draw();
     kick();
 
     // Rebuild once web fonts finish loading so particles match Inter precisely
     document.fonts?.ready.then(() => {
+      if (disposed) return;
       buildParticles();
       draw();
     });
 
     const ro = new ResizeObserver(() => {
+      if (disposed) return;
       buildParticles();
       draw();
     });
@@ -263,6 +267,7 @@ export function ParticleWordmark({
     host.addEventListener("pointerleave", onLeave);
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(raf);
       ro.disconnect();
       io.disconnect();

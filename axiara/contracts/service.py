@@ -7,6 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from pydantic import ValidationError as PydanticValidationError
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from axiara.contracts.schemas import AlgebraContractSpec, SqlContractSpec
@@ -35,11 +36,20 @@ def detect_ambiguities(adapter: str, spec: dict[str, Any]) -> list[str]:
     elif adapter == AdapterKind.SQL.value:
         if spec.get("oracle_kind") == "none":
             ambiguities.append("no_independent_oracle_selected")
-        if spec.get("oracle_kind") == "ghcn_fraction_exceeding":
+        if spec.get("oracle_kind") in ("ghcn_fraction_exceeding", "ghcn_contract"):
             if not spec.get("target_date"):
                 ambiguities.append("missing_target_date")
             if spec.get("accepted_qflags") is None:
                 ambiguities.append("accepted_quality_flags_unspecified")
+        if spec.get("oracle_kind") == "ghcn_contract":
+            if not spec.get("metric"):
+                ambiguities.append("missing_metric")
+            if spec.get("metric") == "fraction" and (
+                spec.get("comparison") is None or spec.get("threshold_celsius") is None
+            ):
+                ambiguities.append("missing_comparison_or_threshold")
+            if not spec.get("element"):
+                ambiguities.append("missing_element")
         if not spec.get("units"):
             ambiguities.append("units_unspecified")
     return ambiguities
@@ -85,8 +95,10 @@ def create_contract(
 
     version = 1
     if parent_id is not None:
-        parent = db.get(Contract, parent_id)
-        if parent is None or parent.tenant_id != tenant_id:
+        parent = db.execute(
+            select(Contract).where(Contract.id == parent_id, Contract.tenant_id == tenant_id).with_for_update()
+        ).scalar_one_or_none()
+        if parent is None:
             raise NotFoundError("PARENT_CONTRACT_NOT_FOUND", "Parent contract not found")
         version = parent.version + 1
 

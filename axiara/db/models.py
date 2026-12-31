@@ -49,6 +49,7 @@ class Workspace(Base):
     )
 
 
+
 class Membership(Base):
     __tablename__ = "memberships"
     __table_args__ = (
@@ -72,6 +73,7 @@ class Membership(Base):
     )
 
 
+
 class PrivacyPolicy(Base):
     __tablename__ = "privacy_policies"
     __table_args__ = (
@@ -84,6 +86,7 @@ class PrivacyPolicy(Base):
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     allow_external_inference: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    allow_public_chat: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     allowed_classifications: Mapped[list[Any]] = mapped_column(
         JSONB, nullable=False, default=lambda: ["public"]
     )
@@ -94,6 +97,7 @@ class PrivacyPolicy(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
 
 
 class PrivacyDecisionRecord(Base):
@@ -119,6 +123,7 @@ class PrivacyDecisionRecord(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
 
 
 class Source(Base):
@@ -154,6 +159,7 @@ class Source(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
 
 
 class SourceVersion(Base):
@@ -210,6 +216,7 @@ class Artifact(Base):
     )
 
 
+
 class Snapshot(Base):
     __tablename__ = "snapshots"
     __table_args__ = (
@@ -251,6 +258,7 @@ class Snapshot(Base):
     )
 
 
+
 class Contract(Base):
     __tablename__ = "contracts"
     __table_args__ = (
@@ -282,6 +290,7 @@ class Contract(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
 
 
 class Run(Base):
@@ -322,11 +331,15 @@ class Run(Base):
     next_event_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     candidate_input: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    plan_json: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+    change_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    origin_authority: Mapped[str] = mapped_column(String(32), nullable=False, default="python", server_default="python")
     summary_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     created_by: Mapped[str] = mapped_column(String(256), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
@@ -366,6 +379,7 @@ class Task(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
@@ -428,6 +442,7 @@ class Claim(Base):
     )
 
 
+
 class CheckRecord(Base):
     __tablename__ = "checks"
     __table_args__ = (
@@ -459,6 +474,7 @@ class CheckRecord(Base):
     )
 
 
+
 class Evidence(Base):
     __tablename__ = "evidence"
     __table_args__ = (
@@ -480,10 +496,12 @@ class Evidence(Base):
     scope_ref: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
     payload_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     manifest_signature: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    signing_key_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     is_stale: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
 
 
 class LineageEdge(Base):
@@ -510,6 +528,7 @@ class LineageEdge(Base):
     )
 
 
+
 class OutboxEvent(Base):
     __tablename__ = "outbox"
     __table_args__ = (
@@ -527,6 +546,7 @@ class OutboxEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
 
 
 class RunEvent(Base):
@@ -551,6 +571,7 @@ class RunEvent(Base):
     )
 
 
+
 class AuditEvent(Base):
     __tablename__ = "audit_events"
     __table_args__ = (
@@ -573,10 +594,116 @@ class AuditEvent(Base):
     )
 
 
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_conversations_tenant_id"),
+        Index("ix_conversations_tenant_user_updated", "tenant_id", "user_id", "updated_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    user_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ConversationMessage(Base):
+    __tablename__ = "conversation_messages"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "seq", name="uq_conversation_messages_seq"),
+        ForeignKeyConstraint(
+            ["tenant_id", "conversation_id"],
+            ["conversations.tenant_id", "conversations.id"],
+            ondelete="CASCADE",
+        ),
+        Index("ix_conversation_messages_tenant_conv_seq", "tenant_id", "conversation_id", "seq"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    tenant_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    conversation_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    attachment_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    run_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    response_json: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+
+class BridgeNonce(Base):
+    """Global replay-protection nonce table for short-lived signed Worker->API assertions."""
+
+    __tablename__ = "bridge_nonces"
+    __table_args__ = (Index("ix_bridge_nonces_expires_at", "expires_at"),)
+
+    jti: Mapped[str] = mapped_column(String(128), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class WorkspaceSettings(Base):
+    """Per-workspace persisted UI & model settings (FORCE RLS)."""
+
+    __tablename__ = "workspace_settings"
+
+    tenant_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
+    )
+    llm_model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    updated_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class WorkerHeartbeat(Base):
+    """Non-tenant operational heartbeat table for readiness monitoring."""
+
+    __tablename__ = "worker_heartbeats"
+
+    worker_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="worker")
+    hostname: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    version: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    active_tasks: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_heartbeat_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class EgressQuotaEvent(Base):
+    """Shared atomic egress rate-limit counter table (stores hashed bucket keys only, zero payloads)."""
+
+    __tablename__ = "egress_quota_events"
+    __table_args__ = (Index("ix_egress_quota_bucket_created", "bucket_key_hash", "created_at"),)
+
+    id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
+    bucket_key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
 TENANT_SCOPED_TABLES: tuple[str, ...] = (
     "memberships",
     "privacy_policies",
     "privacy_decisions",
+    "workspace_settings",
     "sources",
     "source_versions",
     "artifacts",
@@ -592,4 +719,6 @@ TENANT_SCOPED_TABLES: tuple[str, ...] = (
     "outbox",
     "run_events",
     "audit_events",
+    "conversations",
+    "conversation_messages",
 )

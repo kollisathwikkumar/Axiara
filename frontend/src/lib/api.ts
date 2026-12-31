@@ -44,6 +44,37 @@ export interface WorkspaceItem {
   created_at: string;
 }
 
+export interface WorkspaceSettings {
+  workspace: {
+    id: string;
+    slug: string;
+    name: string;
+    role: string;
+    created_at: string;
+  };
+  llm: {
+    provider: string;
+    configured: boolean;
+    model: string;
+    available_models: string[];
+  };
+  shield: {
+    policy_version: number;
+    allow_external_inference: boolean;
+    allow_public_chat: boolean;
+    allow_exact_math_coefficients?: boolean;
+    allow_abstract_sql_schema?: boolean;
+    allowed_classifications?: string[];
+    retention_days?: number;
+  } | null;
+  usage: {
+    conversations: number;
+    runs: number;
+    decisions_24h: number;
+    redactions_24h: number;
+  };
+}
+
 export interface ClaimSummary {
   id: string;
   claim_key: string;
@@ -67,6 +98,12 @@ export interface RunSummary {
   repair_cycles_used: number;
   max_repair_cycles: number;
   cancel_requested: boolean;
+  change_summary?: string | null;
+  plan?: {
+    planner_version: string;
+    plan_hash: string;
+    steps: Array<{ step_id: string; task_type: string; depends_on: string[]; timeout_seconds: number; memory_mb: number }>;
+  } | null;
   summary: Record<string, unknown>;
   created_at: string;
   updated_at: string;
@@ -90,6 +127,9 @@ export interface ContractItem {
   created_at: string;
 }
 
+export type PrivacyMode = "auto" | "private" | "typed_projection" | "external_chat";
+export type Classification = "public" | "internal" | "confidential" | "restricted" | "unclassified";
+
 export interface SourceItem {
   id: string;
   slug: string;
@@ -97,17 +137,21 @@ export interface SourceItem {
   connector_id: string;
   trust_state: string;
   origin_kind: string;
+  owner?: string;
   license: string;
+  access_scope?: string;
   created_at: string;
 }
 
 export interface SnapshotItem {
   id: string;
   source_version_id: string;
+  source_version?: number | null;
   sha256: string;
   schema_hash: string;
   row_count: number;
   approval_state: string;
+  approved_by?: string | null;
   quality_report: {
     row_count: number;
     missing_counts: Record<string, number>;
@@ -119,11 +163,60 @@ export interface SnapshotItem {
   };
   origin_kind: string;
   invalidated?: boolean;
+  created_at?: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  message_count: number;
+  last_status: string | null;
+  last_preview: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConversationMessageItem {
+  id: string;
+  seq: number;
+  prompt: string;
+  attachment_name: string | null;
+  run_id: string | null;
+  response: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ExportVersionItem {
+  artifact_id: string;
+  format: string;
+  sha256: string;
+  byte_size: number;
+  created_at: string;
+  download_url: string;
+  expires_at: number;
+}
+
+export interface MembershipItem {
+  id: string;
+  tenant_id: string;
+  user_id: string;
+  email: string | null;
+  role: string;
+  created_at: string;
+}
+
+export interface ConversationDetail {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  messages: ConversationMessageItem[];
 }
 
 export interface PrivacyPolicy {
   version: number;
   allow_external_inference: boolean;
+  allow_public_chat: boolean;
   allowed_classifications: string[];
   allow_exact_math_coefficients: boolean;
   allow_abstract_sql_schema: boolean;
@@ -145,8 +238,10 @@ export interface PrivacyPreviewResult {
 export interface PrivacyDecisionItem {
   id: string;
   run_id: string | null;
+  mode?: string;
   policy_version: number;
   classification: string;
+  provider?: string;
   decision: string;
   egress_allowed: boolean;
   reason_codes: string[];
@@ -191,6 +286,17 @@ export interface ClaimEvidenceResponse {
     is_stale: boolean;
     payload: Record<string, unknown>;
   }>;
+  contract?: {
+    id: string;
+    version: number;
+    title: string;
+    adapter: string;
+    classification: string;
+    spec_hash: string;
+    assumptions: string[];
+    created_at: string;
+  } | null;
+  lineage_kind?: "stored" | "run_reference";
   lineage: Array<{
     parent_id: string;
     parent_kind: string;
@@ -261,7 +367,11 @@ export async function apiFetch<T>(
     headers,
     body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     cache: "no-store",
+    redirect: "manual",
   });
+  if (res.type === "opaqueredirect" || res.status === 302 || res.status === 303) {
+    throw new ApiError(401, "AUTH_REQUIRED", "Your session expired. Reload the page to sign in again.");
+  }
 
   if (!res.ok) {
     let reason = `HTTP_${res.status}`;

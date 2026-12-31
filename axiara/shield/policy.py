@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from axiara.core.canonical import sha256_canonical
+from axiara.core.canonical import canonical_json_bytes, sha256_canonical
 from axiara.core.types import DataClassification, PrivacyDecision
 from axiara.shield.classifier import scan_structure
 from axiara.shield.projection import (
     ApprovedEgressEnvelope,
     MathPublicProjection,
+    PublicChatEnvelope,
     SqlAbstractProjection,
 )
 
@@ -22,6 +23,7 @@ class PolicyConfig:
     allow_exact_math_coefficients: bool = False
     allow_abstract_sql_schema: bool = False
     retention_days: int = 365
+    allow_public_chat: bool = False
 
 
 @dataclass(frozen=True)
@@ -40,7 +42,7 @@ def evaluate_egress(
     policy: PolicyConfig,
     classification: str | DataClassification,
     local_only_requested: bool,
-    envelope: ApprovedEgressEnvelope | None,
+    envelope: ApprovedEgressEnvelope | PublicChatEnvelope | None,
     raw_content_for_scan: object = None,
 ) -> ShieldVerdict:
     """Evaluate whether a projected envelope may leave Axiara's boundary.
@@ -75,6 +77,14 @@ def evaluate_egress(
 
     if envelope is None:
         reasons.append("MISSING_APPROVED_ENVELOPE")
+    elif isinstance(envelope, PublicChatEnvelope):
+        if envelope.policy_version != policy.version:
+            reasons.append("POLICY_VERSION_MISMATCH")
+        if not policy.allow_public_chat or cls_str != DataClassification.PUBLIC.value:
+            reasons.append("PUBLIC_CHAT_DENIED")
+        # Match the provider gateway's bounded envelope size.
+        if len(canonical_json_bytes(envelope.model_dump(mode="json"))) > 16_384:
+            reasons.append("CHAT_SIZE_LIMIT")
     else:
         if envelope.policy_version != policy.version:
             reasons.append("POLICY_VERSION_MISMATCH")
@@ -122,7 +132,7 @@ def evaluate_egress(
         egress_allowed=True,
         policy_version=policy.version,
         classification=cls_str,
-        reason_codes=("APPROVED_PROJECTION",),
+        reason_codes=("APPROVED_PUBLIC_CHAT",) if isinstance(envelope, PublicChatEnvelope) else ("APPROVED_PROJECTION",),
         detector_hits=unique_hits,
         payload_sha256=payload_sha,
     )

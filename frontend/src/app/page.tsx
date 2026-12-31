@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 
@@ -19,8 +20,8 @@ const CAPABILITIES = [
     body: "Queries pass a strict SQLGlot class allowlist into an isolated DuckDB subprocess and are cross-checked against a pure-Python oracle over pinned dataset snapshots.",
   },
   {
-    title: "Private by default",
-    body: "Axiara runs locally with zero outbound model calls unless explicitly enabled behind Axiara Shield's allowlist projections, secret/PII redaction, and signed clearance tokens.",
+    title: "AI-assisted answers",
+    body: "General questions use DeepSeek when permitted by workspace policy. Supported algebra checks use the local verifier. Avoid sharing sensitive information.",
   },
 ];
 
@@ -47,7 +48,7 @@ const COMPONENTS = [
     name: "Axiara Shield",
     role: "Privacy boundary",
     desc: "Default-deny outbound policy with NFKC/zero-width normalization, secret/PII/internal-URL/prompt-injection detectors, AST-validated math projections, aliased schemas, and signed gateway clearance tokens.",
-    limit: "Private mode sends zero data externally.",
+    limit: "External chat is subject to workspace policy and input screening.",
   },
 ];
 
@@ -84,9 +85,31 @@ const IRIS_IMAGE = {
   alt: "Painterly cloud sky and sunlit terracotta meadow over deep crimson grass with the Axiara wordmark",
 };
 
+const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://axiara-workspace.pages.dev";
+
+export const metadata: Metadata = {
+  alternates: { canonical: "/" },
+  robots: { index: true, follow: true },
+};
+
+const JSON_LD = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "Axiara",
+  applicationCategory: "EducationalApplication",
+  operatingSystem: "Web",
+  url: SITE_URL,
+  description:
+    "Independent formal verification for real algebra and read-only SQL over pinned dataset snapshots.",
+};
+
 export default function LaunchPage() {
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)]">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(JSON_LD) }}
+      />
       {/* Hidden during full-screen opening and gradient bridge; adapts seamlessly to light/dark sections */}
       <RevealHeader />
 
@@ -179,14 +202,9 @@ export default function LaunchPage() {
                   Open workspace
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </Link>
-                <a
-                  href="http://127.0.0.1:8000/docs"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-sm text-[var(--ink-secondary)] underline decoration-[var(--line-strong)] underline-offset-4 hover:text-[var(--ink)] hover:decoration-[var(--ink)]"
-                >
-                  API docs
-                </a>
+                <Link href="/privacy" className="text-sm text-[var(--ink-secondary)] underline decoration-[var(--line-strong)] underline-offset-4 hover:text-[var(--ink)]">
+                  Explore privacy
+                </Link>
               </div>
             </ScrollReveal>
 
@@ -334,9 +352,13 @@ export default function LaunchPage() {
               <Link href="/privacy" className="hover:text-[var(--ink)]">
                 Shield
               </Link>
-              <a href="http://127.0.0.1:8000/docs" target="_blank" rel="noreferrer" className="hover:text-[var(--ink)]">
-                API docs
-              </a>
+              <Link href="/legal/privacy" className="hover:text-[var(--ink)]">
+                Privacy Policy
+              </Link>
+              <Link href="/legal/terms" className="hover:text-[var(--ink)]">
+                Terms
+              </Link>
+              <Link href="/" className="hover:text-[var(--ink)]">Home</Link>
             </div>
           </div>
         </footer>
